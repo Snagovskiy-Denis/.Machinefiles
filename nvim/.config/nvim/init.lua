@@ -66,7 +66,7 @@ vim.pack.add({
     { src = "https://github.com/mason-org/mason.nvim" },  -- lsp apps manager (instead of pacman & brew)
     { src = "https://github.com/mason-org/mason-lspconfig.nvim" },
     -- autocomplete
-    { src = "https://github.com/saghen/blink.cmp" },
+    { src = "https://github.com/saghen/blink.cmp",                           version = "v1" },
     { src = "https://github.com/joelazar/blink-calc" },
     { src = "https://github.com/L3MON4D3/LuaSnip" },
     { src = "https://github.com/rafamadriz/friendly-snippets" },

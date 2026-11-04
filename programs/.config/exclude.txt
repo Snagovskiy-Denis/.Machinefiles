@@ -11,9 +11,11 @@
 - /var/cache/pacman/***
 - /home/self/.buildozer/***
 - /home/self/.cache/aura/***
+- /home/self/.cache/go*/***
 - /home/self/.cache/pypoetry/***
 - /home/self/.cache/vivaldi/Default/Cache/***
 - /home/self/.cache/go/mod/***
+- /home/self/.config/discord/***
 
 # exclude sizy unimportant staff (search with ncdu)
 - /home/self/.local/share/gnome-boxes/***
@@ -31,3 +33,7 @@
 
 - /home/self/Data/Documents/social_media_archives/***
 - /home/self/Data/Documents/Librarium/Courses/goplaylist/***
+
+- /home/self/sync/default/favorite/***
+- /home/self/sync/default/random/***
+- /home/self/sync/default/telos/***

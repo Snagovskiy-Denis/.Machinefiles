@@ -1,7 +1,6 @@
 from os import getenv
 from pathlib import Path
 
-from libqtile.command.client import InteractiveCommandClient
 from libqtile.lazy import LazyCall, lazy
 from libqtile.utils import guess_terminal
 from libqtile.config import Click, Drag, Key, KeyChord
@@ -116,8 +115,8 @@ _application_launcher_keys = [
 
 _screenshot_and_screencast_keys = [
     Key([], "Print", lazy.spawn("flameshot gui")),
-    Key([SHIFT], "Print", lazy.spawn("flameshot full -c")),
-    Key([CTRL], "Print", lazy.spawn(f'flameshot full -p {getenv("HOME")}')),
+    Key([SHIFT], "Print", lazy.spawn("flameshot screen -c")),
+    Key([CTRL], "Print", lazy.spawn(f'flameshot screen -p {getenv("HOME")}')),
 ]
 
 def pamixer_cmd(pamixer_cmd: str) -> LazyCall:
@@ -219,6 +218,29 @@ _layout_keys = [
     Key([MOD, CTRL], "n", lazy.hide_show_bar()),
 ]
 
+_harness = [
+    KeyChord(
+        [MOD, SHIFT], "x",
+        [
+            Key([], "j", lazy.spawn("askai-reader-pagedown.sh")),
+            Key([], "k", lazy.spawn("askai-reader-pageup.sh")),
+            Key([SHIFT], "g", lazy.spawn("askai-reader-end.sh")),
+        ],
+        mode=True,
+    ),
+    KeyChord(
+        [MOD, SHIFT], "v",
+        [
+            Key([], "n", lazy.spawn("askai-start-reader.sh"), desc="starts reader"),
+            Key([], "c", lazy.spawn("askai-coding.sh")),
+            Key([], "s", lazy.spawn("askai-system-design.sh")),
+            Key([], "u", lazy.spawn("askai-update.sh")),
+            Key([], "r", lazy.spawn("askai retry")),
+            Key([], "f", lazy.spawn("askai follow-up")),
+            Key([], "z", lazy.spawn("askai reread")),
+        ],
+    ),
+]
 
 keys = [
     *_system_keys,
@@ -227,6 +249,7 @@ keys = [
     *_audio_and_cmus_keys,
     *_windows_keys,
     *_layout_keys,
+    *_harness,
 ]
 
 

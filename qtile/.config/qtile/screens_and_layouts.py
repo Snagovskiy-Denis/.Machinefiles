@@ -58,7 +58,6 @@ widgets = (
     widget.TextBox("🎯"),
     TaskWarriorWidget(),
     widget.Sep(),
-    #widget.Cmus(max_chars=70),
     Cmus(max_chars=70),
     widget.Sep(),
     widget.Clock(format="🗓️%Y-%m-%d ⏱%H:%M"),
@@ -70,6 +69,8 @@ xrandr = subprocess.run(["xrandr", "--listmonitors"], capture_output=True)
 monitors_count = int(xrandr.stdout.splitlines()[0].split(b":")[1].strip())
 
 if monitors_count == 2:
-    # widgets_without_systray = [*widgets[:4], *widgets[5:]]
-    screens.append(Screen())
+    widgets_without_systray = [*widgets[:4], *widgets[5:]]
+    without_top_bar = False
+    second_screen = Screen() if without_top_bar else Screen(top=bar.Bar(list(widgets_without_systray), 24))
+    screens.append(second_screen)
 screens.append(Screen(top=bar.Bar(list(widgets), 24)))

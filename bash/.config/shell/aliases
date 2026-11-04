@@ -50,6 +50,7 @@ alias gotemp='cd $(mktemp -d)'
 alias list-lan-clients="sudo arp-scan --localnet"
 alias seho="s e /etc/hosts"
 alias curr_power="cat /sys/class/power_supply/BAT0/capacity"
+alias blame-socket="sudo ss -ltnp | rg "
 
 alias yt="yt-dlp --add-metadata --ignore-errors --embed-thumbnail --sponsorblock-remove default"  # ffprob
 alias yta="yt --extract-audio"
@@ -62,15 +63,26 @@ transru () { command trans ru:en "$*"; }  # tru instead of tr beacuse of task co
 alias vpn-ip="curl --silent https://api.country.is | jq"
 
 # Timer
-alias t5=" termdown $(calc  5*60) && mpv ~/Data/Music/alarm.mp3 ; exit"
-alias t10="termdown $(calc 10*60) && mpv ~/Data/Music/alarm.mp3 ; exit"
-alias t15="termdown $(calc 15*60) && mpv ~/Data/Music/alarm.mp3 ; exit"
-tn  ()   { termdown $(calc $1*60) && mpv "${HOME}/Data/Music/alarm.mp3"; }
-tn-task()   {
+alias t5=" termdown 5min && mpv ~/Data/Music/alarm.mp3 ; exit"
+alias t10="termdown 10min && mpv ~/Data/Music/alarm.mp3 ; exit"
+alias t15="termdown 15min && mpv ~/Data/Music/alarm.mp3 ; exit"
+tn () { termdown $(calc $1*60) $2 && mpv "${HOME}/Data/Music/alarm.mp3"; }
+tnt() {
     minutes=$(calc "$1"*60)
-    most_urgent_task="$(task export next | jq --raw-output .[0].description)" 
+    most_urgent_task="$(task export next | jq --raw-output .[0].description)"
     alarm="${HOME}/Data/Music/alarm.mp3"
-    termdown $minutes --no-figlet --title "$most_urgent_task" && mpv "$alarm"
+    termdown $minutes --title "$most_urgent_task" && mpv "$alarm"
+}
+tnte() {
+    most_urgent_task="$(task export next | jq --raw-output .[0])"
+    most_urgent_task_desc="$(echo $most_urgent_task | jq --raw-output .description)"
+    most_urgent_task_est="$(echo $most_urgent_task | jq --raw-output .estimate | sed 's/PT//' | tr '[:upper:]' '[:lower:]')"
+    most_urgent_task="$(task export next | jq --raw-output .[0].description)"
+    alarm="${HOME}/Data/Music/alarm.mp3"
+    termdown --no-art \
+        $most_urgent_task_est \
+        --title "$most_urgent_task_desc" \
+        && mpv "$alarm"
 }
 
 # Errorless experience
@@ -83,6 +95,7 @@ alias va='source ./venv/bin/activate 2>/dev/null|| source $(poetry env info --pa
 alias vv="vc && va && pip install -r requirements.txt"
 alias pytest-pdb="pytest --pdb --pdbcls=IPython.terminal.debugger:TerminalPdb"
 
+alias ga="git add"
 alias gs="git status"
 alias gd="git diff"
 alias gpsu="git log -1 --format=%s | cb"

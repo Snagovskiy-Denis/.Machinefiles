@@ -52,39 +52,6 @@ vim.keymap.set({ "n" }, "<leader>zt", function()
     vim.api.nvim_set_current_dir(vault)
 end, { desc = "Grep notes" })
 
-vim.keymap.set({ "n" }, "<leader>zz", function()
-    local line = vim.api.nvim_get_current_line()
-    local col = vim.api.nvim_win_get_cursor(0)[2] + 1
-    local search_start = 1
-
-    ::search::
-    local link_start, link_end = line:find("%[%[.-%]%]", search_start)
-
-    -- no matches
-    if not link_start or not link_end then return end
-
-    -- search for a next match
-    if col < link_start or col > link_end then
-        search_start = link_end
-        goto search
-    end
-
-    local link_text = line:sub(link_start + #"[[", link_end - #"]]")
-
-    local note_name = link_text
-
-    if link_text:find("|.-|.-$") then
-        vim.notify("invalid wiki-link: contains more than 1 alias", vim.log.levels.ERROR)
-        return
-    end
-
-    local alias_start, alias_end = link_text:find("|.-$")
-    if alias_start and alias_end then
-        note_name = link_text:sub(0, alias_start - 1)
-    end
-
-    edit_note(note_name)
-end, { desc = "Edit note under cursor" })
 vim.keymap.set({ "n" }, "<leader>zn", function()
     vim.ui.input({ prompt = "Title: " }, function(input)
         if input then
