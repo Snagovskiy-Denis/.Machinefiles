@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Count how many times a task was postponed and escalate it when it becomes chronic.
+
+Increments the 'deferred' UDA, moves 'scheduled' to the next day I will see the
+task, and tags the task once postponing becomes a pattern:
+
+    deferred >= 3  ->  +decompose   (task is too big, split it)
+    deferred >= 5  ->  +projectize  (this is a project, not a task)
+
+Usage: task defer <id> [<id>...]   (via alias.defer=execute "$HOME/.local/bin/task-defer")
+Tests: task-defer test
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+DECOMPOSE_THRESHOLD = 3
+PROJECTIZE_THRESHOLD = 5
+
+TASK_BIN = "task"
+RC_OVERRIDES = ["rc.verbose=nothing", "rc.confirmation=0"]
+
+TW_DATETIME_FORMAT = "%Y%m%dT%H%M%SZ"
+
+
+def run_task(args: list[str]) -> str:
+    """Run the task binary and return its stdout."""
+    result = subprocess.run(
+        [TASK_BIN, *RC_OVERRIDES, *args],
+        # Never inherit stdin: with stdout captured an unexpected taskwarrior
+        # prompt would be invisible and would block the session forever.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"`task {' '.join(args)}` failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def parse_tw_datetime(value: str) -> date:
+    """Convert a taskwarrior UTC timestamp into a local calendar date."""
+    moment = datetime.strptime(value, TW_DATETIME_FORMAT).replace(tzinfo=timezone.utc)
+    return moment.astimezone().date()
+
+
+def load_tasks(ids: list[str]) -> list[dict]:
+    raw = run_task([*ids, "export"]).strip()
+    if not raw:
+        return []
+    return json.loads(raw)
+
+
+def find_task(tasks: list[dict], wanted: str) -> dict | None:
+    for task in tasks:
+        if str(task.get("id")) == wanted or task.get("uuid", "").startswith(wanted):
+            return task
+    return None
+
+
+def validate(task: dict | None, wanted: str, today: date) -> str | None:
+    """Return an error message, or None when the task can be deferred."""
+    if task is None:
+        return f"{wanted}: задача не найдена"
+
+    status = task.get("status")
+    if status != "pending":
+        return f"{wanted}: status={status} — defer применим только к pending задачам"
+
+    scheduled = task.get("scheduled")
+    if not scheduled:
+        return f"{wanted}: нет даты планировки — defer применим только к запланированным задачам"
+
+    scheduled_date = parse_tw_datetime(scheduled)
+    if scheduled_date > today:
+        return (
+            f"{wanted}: scheduled={scheduled_date.isoformat()} в будущем — "
+            "отложить можно только то, что должно было быть сделано сегодня или раньше"
+        )
+
+    return None
+
+
+@dataclass
+class Change:
+    uuid: str
+    task_id: int
+    description: str
+    deferred: int
+    scheduled_from: date
+    scheduled_to: str  # 'today' or 'tomorrow'
+    add_tags: list[str] = field(default_factory=list)
+    remove_tags: list[str] = field(default_factory=list)
+
+
+def plan_change(task: dict, today: date) -> Change:
+    scheduled_date = parse_tw_datetime(task["scheduled"])
+    # float() first: values written before rc.hooks=0 are stored as '1.000000'
+    deferred = int(float(task.get("deferred") or 0)) + 1
+    tags = task.get("tags") or []
+
+    add_tags, remove_tags = [], []
+    if deferred >= PROJECTIZE_THRESHOLD:
+        if "projectize" not in tags:
+            add_tags.append("projectize")
+        if "decompose" in tags:
+            remove_tags.append("decompose")
+    elif deferred >= DECOMPOSE_THRESHOLD:
+        if "decompose" not in tags:
+            add_tags.append("decompose")
+
+    return Change(
+        uuid=task["uuid"],
+        task_id=task.get("id", 0),
+        description=task.get("description", ""),
+        deferred=deferred,
+        scheduled_from=scheduled_date,
+        scheduled_to="today" if scheduled_date < today else "tomorrow",
+        add_tags=add_tags,
+        remove_tags=remove_tags,
+    )
+
+
+def apply(change: Change) -> None:
+    run_task(
+        [
+            # on-modify.timewarrior round-trips the task through python's json,
+            # which turns deferred:1 into 1.0 and makes taskwarrior store (and
+            # render) 1.000000. The hook has nothing to do during a defer.
+            "rc.hooks=0",
+            # An instance of a recurring task makes taskwarrior ask whether to
+            # modify every pending recurrence; rc.confirmation does not cover
+            # that question. Deferring one occurrence must not move the series.
+            "rc.recurrence.confirmation=no",
+            change.uuid,
+            "modify",
+            f"deferred:{change.deferred}",
+            f"scheduled:{change.scheduled_to}",
+            *[f"+{tag}" for tag in change.add_tags],
+            *[f"-{tag}" for tag in change.remove_tags],
+        ]
+    )
+
+
+def format_change(change: Change) -> str:
+    escalation = " ".join(
+        [*[f"+{tag}" for tag in change.add_tags], *[f"-{tag}" for tag in change.remove_tags]]
+    )
+    return "  ".join(
+        [
+            f"{change.task_id:>3}",
+            f"↩ {change.deferred:<2}",
+            f"{change.scheduled_from.isoformat()} → {change.scheduled_to:<8}",
+            f"{escalation:<22}",
+            change.description,
+        ]
+    )
+
+
+def main(argv: list[str]) -> int:
+    ids = argv[1:]
+    if not ids:
+        print("Usage: task defer <id> [<id>...]", file=sys.stderr)
+        return 2
+
+    today = date.today()
+
+    try:
+        tasks = load_tasks(ids)
+    except (RuntimeError, json.JSONDecodeError) as e:
+        print(f"task-defer: {e}", file=sys.stderr)
+        return 1
+
+    changes, errors = [], []
+    for wanted in ids:
+        task = find_task(tasks, wanted)
+        error = validate(task, wanted, today)
+        if error:
+            errors.append(error)
+        else:
+            changes.append(plan_change(task, today))
+
+    # All or nothing: a typo in one id must not half-apply the batch.
+    if errors:
+        for error in errors:
+            print(f"task-defer: {error}", file=sys.stderr)
+        print("task-defer: ничего не изменено", file=sys.stderr)
+        return 1
+
+    for change in changes:
+        try:
+            apply(change)
+        except RuntimeError as e:
+            print(f"task-defer: {e}", file=sys.stderr)
+            return 1
+        print(format_change(change))
+
+    return 0
+
+
+class TestParseTwDatetime(unittest.TestCase):
+    def test_converts_utc_to_local_date(self):
+        # 2026-11-27 21:00 UTC is already 2026-11-28 in any eastern timezone,
+        # so the local date is what matters, not the stored one.
+        self.assertIsInstance(parse_tw_datetime("20261127T210000Z"), date)
+
+    def test_parses_midnight(self):
+        with patch.dict("os.environ", {"TZ": "UTC"}):
+            self.assertEqual(parse_tw_datetime("20261127T000000Z").year, 2026)
+
+
+def make_task(**overrides) -> dict:
+    task = {
+        "id": 36,
+        "uuid": "3f898221-2246-4723-9da5-6f16a3ea5acb",
+        "status": "pending",
+        "description": "Написать ТЗ",
+        "scheduled": "20261127T000000Z",
+    }
+    task.update(overrides)
+    return task
+
+
+TODAY = date(2026, 11, 28)
+
+
+class TestValidate(unittest.TestCase):
+    def test_accepts_pending_task_scheduled_in_the_past(self):
+        self.assertIsNone(validate(make_task(), "36", TODAY))
+
+    def test_rejects_missing_task(self):
+        self.assertIn("не найдена", validate(None, "999", TODAY))
+
+    def test_rejects_non_pending_task(self):
+        error = validate(make_task(status="recurring"), "36", TODAY)
+        self.assertIn("status=recurring", error)
+
+    def test_rejects_task_without_scheduled(self):
+        task = make_task()
+        del task["scheduled"]
+        self.assertIn("нет даты планировки", validate(task, "36", TODAY))
+
+    def test_rejects_task_scheduled_in_the_future(self):
+        task = make_task(scheduled="20261205T000000Z")
+        self.assertIn("в будущем", validate(task, "36", TODAY))
+
+
+class TestPlanChange(unittest.TestCase):
+    def test_first_defer_sets_counter_to_one(self):
+        change = plan_change(make_task(), TODAY)
+        self.assertEqual(change.deferred, 1)
+        self.assertEqual(change.add_tags, [])
+        self.assertEqual(change.remove_tags, [])
+
+    def test_overdue_task_moves_to_today(self):
+        change = plan_change(make_task(scheduled="20261120T000000Z"), TODAY)
+        self.assertEqual(change.scheduled_to, "today")
+
+    def test_task_scheduled_today_moves_to_tomorrow(self):
+        change = plan_change(make_task(scheduled="20261128T000000Z"), TODAY)
+        self.assertEqual(change.scheduled_to, "tomorrow")
+
+    def test_third_defer_adds_decompose(self):
+        change = plan_change(make_task(deferred=2), TODAY)
+        self.assertEqual(change.deferred, 3)
+        self.assertEqual(change.add_tags, ["decompose"])
+
+    def test_fourth_defer_keeps_decompose_without_retagging(self):
+        change = plan_change(make_task(deferred=3, tags=["decompose"]), TODAY)
+        self.assertEqual(change.add_tags, [])
+        self.assertEqual(change.remove_tags, [])
+
+    def test_fifth_defer_replaces_decompose_with_projectize(self):
+        change = plan_change(make_task(deferred=4, tags=["decompose"]), TODAY)
+        self.assertEqual(change.deferred, 5)
+        self.assertEqual(change.add_tags, ["projectize"])
+        self.assertEqual(change.remove_tags, ["decompose"])
+
+    def test_beyond_projectize_threshold_keeps_tags_stable(self):
+        change = plan_change(make_task(deferred=11, tags=["projectize"]), TODAY)
+        self.assertEqual(change.deferred, 12)
+        self.assertEqual(change.add_tags, [])
+        self.assertEqual(change.remove_tags, [])
+
+    def test_accepts_float_counter_written_before_the_hooks_fix(self):
+        self.assertEqual(plan_change(make_task(deferred=2.0), TODAY).deferred, 3)
+
+    def test_accepts_float_counter_as_string(self):
+        self.assertEqual(plan_change(make_task(deferred="2.000000"), TODAY).deferred, 3)
+
+    def test_projectize_is_never_downgraded(self):
+        # Counter reset by hand must not demote an already projectized task.
+        change = plan_change(make_task(deferred=1, tags=["projectize"]), TODAY)
+        self.assertEqual(change.add_tags, [])
+        self.assertEqual(change.remove_tags, [])
+
+
+class TestFindTask(unittest.TestCase):
+    def test_finds_by_numeric_id(self):
+        self.assertIsNotNone(find_task([make_task()], "36"))
+
+    def test_finds_by_uuid_prefix(self):
+        self.assertIsNotNone(find_task([make_task()], "3f898221"))
+
+    def test_returns_none_for_unknown_id(self):
+        self.assertIsNone(find_task([make_task()], "37"))
+
+
+class TestMain(unittest.TestCase):
+    def test_no_arguments_prints_usage(self):
+        with patch("sys.stderr") as err:
+            self.assertEqual(main(["task-defer"]), 2)
+        err.write.assert_called()
+
+    @patch(f"{__name__}.run_task")
+    def test_applies_modification(self, run):
+        run.return_value = json.dumps([make_task(deferred=2)])
+        with patch(f"{__name__}.date") as fake_date, patch("sys.stdout"):
+            fake_date.today.return_value = TODAY
+            self.assertEqual(main(["task-defer", "36"]), 0)
+
+        modify_call = run.call_args_list[-1].args[0]
+        self.assertIn("modify", modify_call)
+        self.assertIn("rc.hooks=0", modify_call)
+        self.assertIn("rc.recurrence.confirmation=no", modify_call)
+        self.assertIn("deferred:3", modify_call)
+        self.assertIn("scheduled:today", modify_call)
+        self.assertIn("+decompose", modify_call)
+
+    @patch(f"{__name__}.run_task")
+    def test_invalid_id_blocks_the_whole_batch(self, run):
+        run.return_value = json.dumps([make_task(), make_task(id=37, uuid="aaaa0000", scheduled="20261205T000000Z")])
+        with patch(f"{__name__}.date") as fake_date, patch("sys.stderr"):
+            fake_date.today.return_value = TODAY
+            self.assertEqual(main(["task-defer", "36", "37"]), 1)
+
+        # Only the export call happened — nothing was modified.
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("export", run.call_args_list[0].args[0])
+
+    @patch(f"{__name__}.run_task")
+    def test_export_failure_returns_error(self, run):
+        run.side_effect = RuntimeError("boom")
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-defer", "36"]), 1)
+
+
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
+TIMEWARRIOR_HOOK = Path.home() / ".config" / ".task" / "hooks" / "on-modify.timewarrior"
+
+
+class TestTaskrcDeclaration(unittest.TestCase):
+    @unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+    def test_deferred_uda_is_declared_as_string(self):
+        # A numeric UDA is destroyed by on-modify.timewarrior: the hook pipes the
+        # whole task through python's json, so 2 comes back as 2.0 and gets
+        # stored (and rendered) as 2.000000. A string survives the round-trip.
+        declarations = [
+            line.strip()
+            for line in REPO_TASKRC.read_text().splitlines()
+            if line.strip().startswith("uda.deferred.type=")
+        ]
+        self.assertEqual(declarations, ["uda.deferred.type=string"])
+
+
+@unittest.skipUnless(shutil.which(TASK_BIN), "taskwarrior is not installed")
+@unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+class TestAgainstRealTaskwarrior(unittest.TestCase):
+    """End-to-end on a throwaway database, with the timewarrior hook in place."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        data = root / "data"
+        (data / "hooks").mkdir(parents=True)
+        if TIMEWARRIOR_HOOK.is_file():
+            shutil.copy(TIMEWARRIOR_HOOK, data / "hooks" / TIMEWARRIOR_HOOK.name)
+
+        taskrc = root / "taskrc"
+        taskrc.write_text(
+            f"include {REPO_TASKRC}\n"
+            f"data.location={data}\n"
+            "context=none\n"
+        )
+        self.saved_taskrc = os.environ.get("TASKRC")
+        os.environ["TASKRC"] = str(taskrc)
+
+    def tearDown(self):
+        if self.saved_taskrc is None:
+            os.environ.pop("TASKRC", None)
+        else:
+            os.environ["TASKRC"] = self.saved_taskrc
+        self.tmp.cleanup()
+
+    def add_task(self, *args) -> str:
+        run_task(["add", "probe", *args])
+        return json.loads(run_task(["/probe/", "export"]))[0]["uuid"]
+
+    def deferred_of(self, uuid: str):
+        return json.loads(run_task([uuid, "export"]))[0].get("deferred")
+
+    def test_counter_stays_an_integer_through_the_timewarrior_hook(self):
+        uuid = self.add_task("scheduled:yesterday")
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-defer", uuid]), 0)
+        self.assertEqual(self.deferred_of(uuid), "1")
+
+        # Any modification re-serializes the task through the hook; a numeric
+        # UDA would come back as 1.0 and be stored as 1.000000 at this point.
+        run_task([uuid, "modify", "+probetag"])
+        self.assertEqual(self.deferred_of(uuid), "1")
+
+    def test_increments_a_legacy_float_value(self):
+        uuid = self.add_task("scheduled:yesterday")
+        run_task([uuid, "modify", "deferred:2.000000"])
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-defer", uuid]), 0)
+        self.assertEqual(self.deferred_of(uuid), "3")
+
+    def test_escalates_and_shifts_schedule_over_consecutive_days(self):
+        uuid = self.add_task("scheduled:yesterday")
+        for _ in range(PROJECTIZE_THRESHOLD):
+            with patch("sys.stdout"):
+                main(["task-defer", uuid])
+            run_task([uuid, "modify", "scheduled:yesterday"])  # next day arrives
+
+        task = json.loads(run_task([uuid, "export"]))[0]
+        self.assertEqual(task["deferred"], str(PROJECTIZE_THRESHOLD))
+        self.assertEqual(task["tags"], ["projectize"])
+
+    def test_defers_a_recurring_instance_without_waiting_for_input(self):
+        # Modifying an instance of a recurring task makes taskwarrior ask
+        # 'modify all pending recurrences?' — governed by recurrence.confirmation,
+        # which rc.confirmation does NOT cover. With stdout captured the question
+        # is invisible and the open stdin pipe below makes `task` block forever,
+        # which is exactly what happens in an interactive terminal.
+        run_task(["add", "probe recurring", "scheduled:yesterday", "due:yesterday", "recur:monthly"])
+        run_task(["list"])  # let taskwarrior materialize the first instance
+        instances = [
+            t
+            for t in json.loads(run_task(["status:pending", "export"]))
+            if t.get("parent") and t.get("scheduled")
+        ]
+        self.assertTrue(instances, "taskwarrior did not create a recurring instance")
+        uuid = instances[0]["uuid"]
+
+        # A pty that never delivers input: reading it blocks, exactly like a
+        # terminal where nobody can see the question being asked.
+        master, slave = os.openpty()
+        proc = subprocess.Popen(
+            [sys.executable, __file__, uuid],
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        os.close(slave)
+        try:
+            _, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.fail("task-defer blocked waiting for an answer to the recurrence prompt")
+        finally:
+            os.close(master)
+
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(self.deferred_of(uuid), "1")
+
+    def test_leaves_a_future_task_untouched(self):
+        uuid = self.add_task("scheduled:tomorrow")
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-defer", uuid]), 1)
+        self.assertIsNone(self.deferred_of(uuid))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        sys.argv.pop(1)
+        unittest.main()
+    else:
+        sys.exit(main(sys.argv))

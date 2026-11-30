@@ -1,0 +1,582 @@
+#!/usr/bin/env python3
+"""Put a task on hold: record who/what it waits for and sink its urgency.
+
+Writes the free-text 'await' UDA and the '+wait' tag (urgency -5, see taskrc).
+If the first word after the id is something taskwarrior understands as a date,
+it goes into the built-in 'wait' attribute instead and the rest is the reason —
+the task then disappears from `task master` until that date.
+
+    task hold 41 ожидаем ответ а3        -> await:'ожидаем ответ а3' +wait
+    task hold 41 friday ждём счёт от Б   -> await:'ждём счёт от Б' wait:friday +wait
+    task unhold 41                       -> await: wait: -wait
+
+Exactly one id (or uuid prefix) per invocation. A reason is mandatory: a date
+alone is not a hold. Holding an already held task overwrites the reason.
+
+Usage: task hold <id> <причина>   (via alias.hold=execute "$HOME/.local/bin/task-hold")
+       task unhold <id>           (via alias.unhold=execute "$HOME/.local/bin/task-hold" off)
+Tests: task-hold test
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+from unittest.mock import patch
+
+HOLD_TAG = "wait"
+AWAIT_UDA = "await"
+
+TASK_BIN = "task"
+RC_OVERRIDES = ["rc.verbose=nothing", "rc.confirmation=0"]
+
+# `task calc` never fails on a non-date: it echoes the word back unchanged
+# ('ожидаем' -> 'ожидаем'), so a date is recognised by the shape of the output.
+TW_CALC_DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+
+USAGE = "Usage: task hold <id> <причина>  |  task unhold <id>"
+
+
+def run_task(args: list[str]) -> str:
+    """Run the task binary and return its stdout."""
+    result = subprocess.run(
+        [TASK_BIN, *RC_OVERRIDES, *args],
+        # Never inherit stdin: with stdout captured an unexpected taskwarrior
+        # prompt would be invisible and would block the session forever.
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"`task {' '.join(args)}` failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def load_tasks(ids: list[str]) -> list[dict]:
+    raw = run_task([*ids, "export"]).strip()
+    if not raw:
+        return []
+    return json.loads(raw)
+
+
+def find_task(tasks: list[dict], wanted: str) -> dict | None:
+    for task in tasks:
+        if str(task.get("id")) == wanted or task.get("uuid", "").startswith(wanted):
+            return task
+    return None
+
+
+def detect_wait_word(word: str) -> str | None:
+    """Return the word unchanged when taskwarrior reads it as a date, else None."""
+    try:
+        calculated = run_task(["calc", word]).strip()
+    except RuntimeError:
+        return None
+    return word if TW_CALC_DATETIME.match(calculated) else None
+
+
+def split_reason(words: list[str], wait_word: str | None) -> tuple[str | None, str]:
+    """Split the words into (wait value, await text)."""
+    if wait_word is not None:
+        # The keyword is stored as typed ('friday'), not as a resolved timestamp.
+        return wait_word, " ".join(words[1:])
+    return None, " ".join(words)
+
+
+def is_held(task: dict) -> bool:
+    return bool(
+        task.get(AWAIT_UDA) or task.get("wait") or HOLD_TAG in (task.get("tags") or [])
+    )
+
+
+def validate(task: dict | None, wanted: str, off: bool, await_text: str) -> str | None:
+    """Return an error message, or None when the change can be applied."""
+    if task is None:
+        return f"{wanted}: задача не найдена"
+
+    status = task.get("status")
+    if status != "pending":
+        return f"{wanted}: status={status} — hold применим только к pending задачам"
+
+    if off:
+        if not is_held(task):
+            return f"{wanted}: задача не на удержании — снимать нечего"
+        return None
+
+    if not await_text:
+        return f"{wanted}: нужна причина удержания — чего/кого ждём"
+
+    return None
+
+
+@dataclass
+class Change:
+    uuid: str
+    task_id: int
+    description: str
+    await_text: str
+    wait: str | None  # None — не трогать, '' — очистить, иначе значение
+    hold: bool
+
+
+def plan_hold(task: dict, await_text: str, wait: str | None) -> Change:
+    return Change(
+        uuid=task["uuid"],
+        task_id=task.get("id", 0),
+        description=task.get("description", ""),
+        await_text=await_text,
+        wait=wait,
+        hold=True,
+    )
+
+
+def plan_unhold(task: dict) -> Change:
+    return Change(
+        uuid=task["uuid"],
+        task_id=task.get("id", 0),
+        description=task.get("description", ""),
+        await_text="",
+        wait="",
+        hold=False,
+    )
+
+
+def apply(change: Change) -> None:
+    run_task(
+        [
+            # on-modify.timewarrior round-trips the task through python's json;
+            # the hook has nothing to do during a hold.
+            "rc.hooks=0",
+            # An instance of a recurring task makes taskwarrior ask whether to
+            # modify every pending recurrence; rc.confirmation does not cover
+            # that question. Holding one occurrence must not touch the series.
+            "rc.recurrence.confirmation=no",
+            change.uuid,
+            "modify",
+            # A multiword value survives as a single argv element — verified
+            # against a real database; no embedded quoting needed.
+            f"{AWAIT_UDA}:{change.await_text}",
+            *([f"wait:{change.wait}"] if change.wait is not None else []),
+            f"+{HOLD_TAG}" if change.hold else f"-{HOLD_TAG}",
+        ]
+    )
+
+
+def format_change(change: Change) -> str:
+    if not change.hold:
+        return "  ".join([f"{change.task_id:>3}", "▶ снято с удержания", change.description])
+    waiting = f"wait:{change.wait}" if change.wait else ""
+    return "  ".join(
+        [
+            f"{change.task_id:>3}",
+            f"⏸ {change.await_text}",
+            f"{waiting:<16}",
+            change.description,
+        ]
+    )
+
+
+def main(argv: list[str]) -> int:
+    args = argv[1:]
+    # taskwarrior strips the leading '--' from an alias argument, so the unhold
+    # alias passes a bare word instead of a flag.
+    off = bool(args) and args[0] == "off"
+    if off:
+        args = args[1:]
+
+    if not args:
+        print(USAGE, file=sys.stderr)
+        return 2
+
+    wanted, words = args[0], args[1:]
+    if off and words:
+        print("task-hold: unhold принимает только id", file=sys.stderr)
+        return 2
+
+    try:
+        task = find_task(load_tasks([wanted]), wanted)
+    except (RuntimeError, json.JSONDecodeError) as e:
+        print(f"task-hold: {e}", file=sys.stderr)
+        return 1
+
+    wait, await_text = None, ""
+    if not off and task is not None and words:
+        wait, await_text = split_reason(words, detect_wait_word(words[0]))
+
+    error = validate(task, wanted, off, await_text)
+    if error:
+        print(f"task-hold: {error}", file=sys.stderr)
+        return 1
+
+    change = plan_unhold(task) if off else plan_hold(task, await_text, wait)
+
+    try:
+        apply(change)
+    except RuntimeError as e:
+        print(f"task-hold: {e}", file=sys.stderr)
+        return 1
+
+    print(format_change(change))
+    return 0
+
+
+def make_task(**overrides) -> dict:
+    task = {
+        "id": 41,
+        "uuid": "3f898221-2246-4723-9da5-6f16a3ea5acb",
+        "status": "pending",
+        "description": "Согласовать смету",
+    }
+    task.update(overrides)
+    return task
+
+
+class TestSplitReason(unittest.TestCase):
+    def test_all_words_are_the_reason_when_the_first_is_not_a_date(self):
+        words = ["ожидаем", "ответ", "а3"]
+        self.assertEqual(split_reason(words, None), (None, "ожидаем ответ а3"))
+
+    def test_leading_date_word_becomes_wait(self):
+        words = ["friday", "ждём", "счёт"]
+        self.assertEqual(split_reason(words, "friday"), ("friday", "ждём счёт"))
+
+    def test_date_alone_leaves_the_reason_empty(self):
+        self.assertEqual(split_reason(["tomorrow"], "tomorrow"), ("tomorrow", ""))
+
+
+class TestDetectWaitWord(unittest.TestCase):
+    @patch(f"{__name__}.run_task")
+    def test_recognises_a_keyword(self, run):
+        run.return_value = "2026-12-04T00:00:00\n"
+        self.assertEqual(detect_wait_word("friday"), "friday")
+
+    @patch(f"{__name__}.run_task")
+    def test_rejects_a_word_echoed_back(self, run):
+        # `task calc ожидаем` exits 0 and prints the word itself.
+        run.return_value = "ожидаем\n"
+        self.assertIsNone(detect_wait_word("ожидаем"))
+
+    @patch(f"{__name__}.run_task")
+    def test_rejects_a_bare_number(self, run):
+        run.return_value = "3\n"
+        self.assertIsNone(detect_wait_word("3"))
+
+    @patch(f"{__name__}.run_task")
+    def test_rejects_a_word_that_makes_calc_fail(self, run):
+        run.side_effect = RuntimeError("boom")
+        self.assertIsNone(detect_wait_word("+++"))
+
+
+class TestIsHeld(unittest.TestCase):
+    def test_await_alone_counts(self):
+        self.assertTrue(is_held(make_task(**{AWAIT_UDA: "ответ а3"})))
+
+    def test_tag_alone_counts(self):
+        self.assertTrue(is_held(make_task(tags=[HOLD_TAG])))
+
+    def test_wait_attribute_alone_counts(self):
+        self.assertTrue(is_held(make_task(wait="20261231T000000Z")))
+
+    def test_plain_task_is_not_held(self):
+        self.assertFalse(is_held(make_task(tags=["work"])))
+
+
+class TestValidate(unittest.TestCase):
+    def test_accepts_a_pending_task_with_a_reason(self):
+        self.assertIsNone(validate(make_task(), "41", False, "ответ а3"))
+
+    def test_rejects_missing_task(self):
+        self.assertIn("не найдена", validate(None, "999", False, "ответ"))
+
+    def test_rejects_non_pending_task(self):
+        error = validate(make_task(status="completed"), "41", False, "ответ")
+        self.assertIn("status=completed", error)
+
+    def test_rejects_hold_without_a_reason(self):
+        self.assertIn("нужна причина", validate(make_task(), "41", False, ""))
+
+    def test_accepts_unhold_of_a_held_task(self):
+        self.assertIsNone(validate(make_task(tags=[HOLD_TAG]), "41", True, ""))
+
+    def test_rejects_unhold_of_a_free_task(self):
+        self.assertIn("не на удержании", validate(make_task(), "41", True, ""))
+
+
+class TestPlanChange(unittest.TestCase):
+    def test_hold_without_a_date_leaves_wait_untouched(self):
+        change = plan_hold(make_task(), "ответ а3", None)
+        self.assertIsNone(change.wait)
+        self.assertTrue(change.hold)
+
+    def test_unhold_clears_both_fields(self):
+        change = plan_unhold(make_task(**{AWAIT_UDA: "ответ"}, tags=[HOLD_TAG]))
+        self.assertEqual(change.await_text, "")
+        self.assertEqual(change.wait, "")
+        self.assertFalse(change.hold)
+
+
+class TestFindTask(unittest.TestCase):
+    def test_finds_by_numeric_id(self):
+        self.assertIsNotNone(find_task([make_task()], "41"))
+
+    def test_finds_by_uuid_prefix(self):
+        self.assertIsNotNone(find_task([make_task()], "3f898221"))
+
+    def test_returns_none_for_unknown_id(self):
+        self.assertIsNone(find_task([make_task()], "42"))
+
+
+def calc_aware_run_task(tasks: list[dict], dates: tuple[str, ...] = ()):
+    """A run_task double: answers export with tasks and calc with a date or echo."""
+
+    def fake(args: list[str]) -> str:
+        if "export" in args:
+            return json.dumps(tasks)
+        if args[0] == "calc":
+            word = args[1]
+            return "2026-12-04T00:00:00" if word in dates else word
+        return ""
+
+    return fake
+
+
+class TestMain(unittest.TestCase):
+    def test_no_arguments_prints_usage(self):
+        with patch("sys.stderr") as err:
+            self.assertEqual(main(["task-hold"]), 2)
+        err.write.assert_called()
+
+    def test_unhold_rejects_extra_words(self):
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-hold", "off", "41", "лишнее"]), 2)
+
+    @patch(f"{__name__}.run_task")
+    def test_holds_with_a_multiword_reason(self, run):
+        run.side_effect = calc_aware_run_task([make_task()])
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-hold", "41", "ожидаем", "ответ", "а3"]), 0)
+
+        modify = run.call_args_list[-1].args[0]
+        self.assertIn("modify", modify)
+        self.assertIn("rc.hooks=0", modify)
+        self.assertIn("rc.recurrence.confirmation=no", modify)
+        self.assertIn("await:ожидаем ответ а3", modify)
+        self.assertIn("+wait", modify)
+        # No date was given, so the built-in wait attribute must stay untouched.
+        self.assertEqual([arg for arg in modify if arg.startswith("wait:")], [])
+
+    @patch(f"{__name__}.run_task")
+    def test_leading_date_goes_into_wait(self, run):
+        run.side_effect = calc_aware_run_task([make_task()], dates=("friday",))
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-hold", "41", "friday", "ждём", "счёт"]), 0)
+
+        modify = run.call_args_list[-1].args[0]
+        self.assertIn("wait:friday", modify)
+        self.assertIn("await:ждём счёт", modify)
+
+    @patch(f"{__name__}.run_task")
+    def test_date_without_a_reason_is_rejected(self, run):
+        run.side_effect = calc_aware_run_task([make_task()], dates=("friday",))
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-hold", "41", "friday"]), 1)
+        self.assertFalse(any("modify" in c.args[0] for c in run.call_args_list))
+
+    @patch(f"{__name__}.run_task")
+    def test_unholds(self, run):
+        run.side_effect = calc_aware_run_task([make_task(tags=[HOLD_TAG])])
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-hold", "off", "41"]), 0)
+
+        modify = run.call_args_list[-1].args[0]
+        self.assertIn("await:", modify)
+        self.assertIn("wait:", modify)
+        self.assertIn("-wait", modify)
+
+    @patch(f"{__name__}.run_task")
+    def test_unknown_id_writes_nothing(self, run):
+        run.side_effect = calc_aware_run_task([])
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-hold", "999", "ответ"]), 1)
+        self.assertFalse(any("modify" in c.args[0] for c in run.call_args_list))
+
+    @patch(f"{__name__}.run_task")
+    def test_export_failure_returns_error(self, run):
+        run.side_effect = RuntimeError("boom")
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-hold", "41", "ответ"]), 1)
+
+
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
+TIMEWARRIOR_HOOK = Path.home() / ".config" / ".task" / "hooks" / "on-modify.timewarrior"
+
+
+class TestTaskrcDeclaration(unittest.TestCase):
+    @unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+    def test_await_uda_is_declared_as_string(self):
+        # A numeric UDA would be destroyed by on-modify.timewarrior's json
+        # round-trip; 'await' is free text anyway, but assert the declaration
+        # so a later edit cannot silently retype it.
+        declarations = [
+            line.strip()
+            for line in REPO_TASKRC.read_text().splitlines()
+            if line.strip().startswith(f"uda.{AWAIT_UDA}.type=")
+        ]
+        self.assertEqual(declarations, [f"uda.{AWAIT_UDA}.type=string"])
+
+    @unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+    def test_both_aliases_point_at_this_script(self):
+        lines = [line.strip() for line in REPO_TASKRC.read_text().splitlines()]
+        hold = [line for line in lines if line.startswith("alias.hold=")]
+        unhold = [line for line in lines if line.startswith("alias.unhold=")]
+        self.assertEqual(len(hold), 1, lines)
+        self.assertEqual(len(unhold), 1, lines)
+        # The quotes are mandatory: unquoted, taskwarrior's lexer runs '/'.
+        self.assertTrue(hold[0].startswith('alias.hold=execute "'), hold[0])
+        self.assertIn("task-hold", hold[0])
+        self.assertTrue(unhold[0].startswith('alias.unhold=execute "'), unhold[0])
+        # 'off' must be a bare word: taskwarrior strips a leading '--'.
+        self.assertIn('/task-hold" off', unhold[0])
+
+
+@unittest.skipUnless(shutil.which(TASK_BIN), "taskwarrior is not installed")
+@unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+class TestAgainstRealTaskwarrior(unittest.TestCase):
+    """End-to-end on a throwaway database, with the timewarrior hook in place."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        data = root / "data"
+        (data / "hooks").mkdir(parents=True)
+        if TIMEWARRIOR_HOOK.is_file():
+            shutil.copy(TIMEWARRIOR_HOOK, data / "hooks" / TIMEWARRIOR_HOOK.name)
+
+        taskrc = root / "taskrc"
+        taskrc.write_text(
+            f"include {REPO_TASKRC}\n"
+            f"data.location={data}\n"
+            "context=none\n"
+        )
+        self.saved_taskrc = os.environ.get("TASKRC")
+        os.environ["TASKRC"] = str(taskrc)
+
+        # Isolation is asserted, not assumed.
+        self.assertEqual(run_task(["_get", "rc.data.location"]).strip(), str(data))
+        self.assertEqual(run_task(["count"]).strip(), "0")
+
+    def tearDown(self):
+        if self.saved_taskrc is None:
+            os.environ.pop("TASKRC", None)
+        else:
+            os.environ["TASKRC"] = self.saved_taskrc
+        self.tmp.cleanup()
+
+    def add_task(self, *args) -> str:
+        run_task(["add", "probe", *args])
+        return json.loads(run_task(["/probe/", "export"]))[0]["uuid"]
+
+    def export(self, uuid: str) -> dict:
+        return json.loads(run_task([uuid, "export"]))[0]
+
+    def test_multiword_reason_arrives_whole(self):
+        uuid = self.add_task()
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-hold", uuid, "ожидаем", "ответ", "а3"]), 0)
+        task = self.export(uuid)
+        self.assertEqual(task[AWAIT_UDA], "ожидаем ответ а3")
+        self.assertEqual(task["tags"], [HOLD_TAG])
+        self.assertEqual(task["description"], "probe")
+
+        # Another modification re-serializes the task through the hook; the
+        # reason must survive the json round-trip unchanged.
+        run_task([uuid, "modify", "+probetag"])
+        self.assertEqual(self.export(uuid)[AWAIT_UDA], "ожидаем ответ а3")
+
+    def test_second_hold_overwrites_the_reason(self):
+        uuid = self.add_task()
+        with patch("sys.stdout"):
+            main(["task-hold", uuid, "ждём", "а3"])
+            self.assertEqual(main(["task-hold", uuid, "ждём", "бухгалтерию"]), 0)
+        task = self.export(uuid)
+        self.assertEqual(task[AWAIT_UDA], "ждём бухгалтерию")
+        self.assertEqual(task["tags"], [HOLD_TAG])
+
+    def test_leading_date_hides_the_task_from_master(self):
+        uuid = self.add_task("scheduled:today")
+        # report.master filters 'status:pending -WAITING'
+        self.assertEqual(run_task(["status:pending", "-WAITING", "count"]).strip(), "1")
+
+        with patch("sys.stdout"):
+            self.assertEqual(main(["task-hold", uuid, "tomorrow", "ждём", "счёт"]), 0)
+        task = self.export(uuid)
+        self.assertTrue(task.get("wait"), task)
+        self.assertEqual(task[AWAIT_UDA], "ждём счёт")
+        self.assertEqual(run_task(["status:pending", "-WAITING", "count"]).strip(), "0")
+
+    def test_unhold_clears_everything(self):
+        uuid = self.add_task()
+        with patch("sys.stdout"):
+            main(["task-hold", uuid, "friday", "ждём", "счёт"])
+            self.assertEqual(main(["task-hold", "off", uuid]), 0)
+        task = self.export(uuid)
+        self.assertIsNone(task.get(AWAIT_UDA))
+        self.assertIsNone(task.get("wait"))
+        self.assertFalse(task.get("tags"))
+
+    def test_holds_a_recurring_instance_without_waiting_for_input(self):
+        # Modifying an instance of a recurring task makes taskwarrior ask
+        # 'modify all pending recurrences?' — governed by recurrence.confirmation,
+        # which rc.confirmation does NOT cover. With stdout captured the question
+        # is invisible and the open stdin below makes `task` block forever.
+        run_task(["add", "probe recurring", "due:today", "recur:monthly"])
+        run_task(["list"])  # let taskwarrior materialize the first instance
+        instances = [
+            t for t in json.loads(run_task(["status:pending", "export"])) if t.get("parent")
+        ]
+        self.assertTrue(instances, "taskwarrior did not create a recurring instance")
+        uuid = instances[0]["uuid"]
+
+        # A pty that never delivers input: reading it blocks, exactly like a
+        # terminal where nobody can see the question being asked.
+        master, slave = os.openpty()
+        proc = subprocess.Popen(
+            [sys.executable, __file__, uuid, "ждём", "ответ"],
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        os.close(slave)
+        try:
+            _, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.fail("task-hold blocked waiting for an answer to the recurrence prompt")
+        finally:
+            os.close(master)
+
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertEqual(self.export(uuid)[AWAIT_UDA], "ждём ответ")
+
+    def test_unhold_of_a_free_task_changes_nothing(self):
+        uuid = self.add_task()
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-hold", "off", uuid]), 1)
+        self.assertFalse(self.export(uuid).get("tags"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        sys.argv.pop(1)
+        unittest.main()
+    else:
+        sys.exit(main(sys.argv))

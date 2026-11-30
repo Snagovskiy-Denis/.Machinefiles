@@ -38,7 +38,7 @@ mouse = [
     Drag([MOD], RMB, lazy.window.set_size_floating(), start=lazy.window.get_size()),
     # Click([mod], 'Button2', lazy.window.bring_to_front()),
     Click([MOD, SHIFT], LMB, lazy.window.toggle_floating()),
-    Click([MOD, SHIFT], RMB, lazy.window.kill()),
+    # Click([MOD, SHIFT], RMB, lazy.window.kill()),
 ]
 
 
@@ -232,12 +232,14 @@ _harness = [
         [MOD, SHIFT], "v",
         [
             Key([], "n", lazy.spawn("askai-start-reader.sh"), desc="starts reader"),
-            Key([], "c", lazy.spawn("askai-coding.sh")),
-            Key([], "s", lazy.spawn("askai-system-design.sh")),
-            Key([], "u", lazy.spawn("askai-update.sh")),
+            Key([], "c", lazy.spawn("askai-with-img.sh coding")),
+            Key([], "s", lazy.spawn("askai-with-img.sh system-design")),
+            Key([], "u", lazy.spawn("askai-with-img.sh update")),
+            Key([], "e", lazy.spawn("askai explain")),
             Key([], "r", lazy.spawn("askai retry")),
-            Key([], "f", lazy.spawn("askai follow-up")),
+            Key([], "f", lazy.spawn("askai followup")),
             Key([], "z", lazy.spawn("askai reread")),
+            Key([], "y", lazy.spawn("askai-with-img.sh clarify")),
         ],
     ),
 ]

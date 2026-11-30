@@ -1,7 +1,7 @@
 # use `task color legend` to see this theme
 
-# Default precedence
-rule.precedence.color=deleted,completed,active,keyword.,tag.,project.,overdue,scheduled,due.today,due,blocked,blocking,recurring,tagged,uda.
+# Precedence overwrite, so that UDA has more priority
+rule.precedence.color=deleted,completed,active,uda.,keyword.,tag.,project.,overdue,scheduled,due.today,due,blocked,blocking,recurring,tagged
 
 # General decoration
 color.label=
@@ -71,10 +71,12 @@ color.undo.before=color1
 # Accents
 color.tag.joy=rgb515
 color.tag.exploratory=rgb325  # requires research / grooming
-color.uda.resistance=yellow
-color.tag.PROJECT=cyan
+#color.tag.PROJECT=cyan  # conflicts with other tags, color.project does not work
+color.project.LVLUP2=cyan
 color.tag.INSTANCE=green
 color.tag.blocked=on color8
+color.tag.decompose=yellow
+color.tag.projectize=black on yellow
 
 color.due=none
 color.blocking=none
@@ -83,10 +85,10 @@ color.uda.priority.L=none
 color.active=none
 
 # work
-color.tag.registry=red
-color.tag.alert=yellow
-color.tag.boss=blue on white
-color.tag.ticket=rgb325
-color.tag.wait=on gray12
-color.tag.support=cyan
-color.tag.question=yellow
+#color.tag.registry=red
+#color.tag.alert=yellow
+#color.tag.boss=blue on white
+#color.tag.ticket=rgb325
+#color.tag.wait=on gray12
+#color.tag.support=cyan
+#color.tag.question=yellow

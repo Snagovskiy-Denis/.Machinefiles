@@ -420,12 +420,14 @@ map({ "n" }, "<leader>bn", ":xa<cr>", { desc = "Save all and edit next file" })
 local flash = require "flash"
 map({ "n", "x", "o" }, "<leader>j", flash.jump, { desc = "Jump" })
 map({ "n", "x", "o" }, "<leader>zj", function()
-    local cursor_before = vim.api.nvim_win_get_cursor(0)
-    flash.jump { pattern = "[[" }
-    local cursor_after = vim.api.nvim_win_get_cursor(0)
-    if cursor_before[1] ~= cursor_after[1] or cursor_before[2] ~= cursor_after[2] then
-        vim.lsp.buf.definition()
-    end
+    flash.jump {
+        pattern = "[[",
+        action = function(match, state)
+            require("flash.jump").jump(match, state)
+            require("flash.jump").on_jump(state)
+            vim.lsp.buf.definition()
+        end,
+    }
 end, { desc = "Jump into note" })
 
 -- nvim-treesitter-textobjects

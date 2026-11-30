@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""Run a taskwarrior report with a set of ids excluded.
+
+Taskwarrior understands id lists and ranges only as an *inclusion* filter
+(`task 20-30,33 list`). The `.not:` modifier takes a single value, and the same
+sugar silently expands to nothing there: `task id.not:20,33 list` matches every
+task and exits 0 — no error, no warning. The only native way out is one
+`id.not:` word per id, or a hand-written algebraic filter.
+
+This util writes that filter. The leading words are ids (lists, ranges,
+`24 47`), everything after the first non-id word is passed to taskwarrior
+untouched — so any report, context or extra filter keeps working:
+
+    task not 20-30,33,41,47 master          -> report without those ids
+    task not 24,47 sche.not:tod master      -> and only unscheduled ones
+    task not -n 24,47 master                -> print the command, run nothing
+
+Adjacent ids are coalesced into интервалы, so a range costs one term:
+`not 20-30,33` becomes `((id < 20 or id > 30) and id != 33)`.
+
+Usage: task not [-n] <id[,id][,a-b]...> [фильтр...] [отчёт]
+       (via alias.not=execute "$HOME/.local/bin/task-not")
+Tests: task-not test
+"""
+
+import re
+import shlex
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+TASK_BIN = "task"
+
+# A guard against `task not 1-99999 master`: the filter is built in memory and
+# handed to taskwarrior as one word, and nobody excludes a thousand ids on purpose.
+MAX_IDS = 500
+
+ID_SPEC = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
+
+
+def exec_task(args: list[str]) -> int:
+    """Hand over to the task binary, inheriting the terminal.
+
+    Unlike the other utilities here this one does NOT capture stdout: it exists
+    to show a report. Because the output is visible, stdin is inherited too —
+    a confirmation prompt (`task not 24 done`) stays answerable instead of
+    blocking on a detached stdin.
+    """
+    return subprocess.run([TASK_BIN, *args], check=False).returncode
+
+
+def parse_id_spec(word: str) -> list[int] | None:
+    """Expand '20-22,33' into [20, 21, 22, 33]; None when it is not an id spec."""
+    if not ID_SPEC.match(word):
+        return None
+
+    ids = []
+    for part in word.split(","):
+        first, _, last = part.partition("-")
+        start, end = int(first), int(last or first)
+        if end < start:
+            raise ValueError(f"диапазон {part}: {start} > {end}")
+        ids.extend(range(start, end + 1))
+    return ids
+
+
+def split_argv(words: list[str]) -> tuple[list[int], list[str]]:
+    """Take ids off the front, return them and the taskwarrior passthrough."""
+    ids: list[int] = []
+    for index, word in enumerate(words):
+        parsed = parse_id_spec(word)
+        if parsed is None:
+            rest = words[index:]
+            # A numeric word behind a filter would silently become an inclusion
+            # filter and shrink the report instead of growing it.
+            stray = [w for w in rest if ID_SPEC.match(w)]
+            if stray:
+                raise ValueError(
+                    f"id {' '.join(stray)} указан после фильтра — "
+                    "все id должны идти первыми"
+                )
+            return ids, rest
+        ids.extend(parsed)
+    return ids, []
+
+
+def intervals(ids: list[int]) -> list[tuple[int, int]]:
+    """Collapse a set of ids into sorted contiguous ranges."""
+    result: list[tuple[int, int]] = []
+    for value in sorted(set(ids)):
+        if result and value == result[-1][1] + 1:
+            result[-1] = (result[-1][0], value)
+        else:
+            result.append((value, value))
+    return result
+
+
+def build_filter(ids: list[int]) -> str:
+    """The algebraic filter excluding every id, as a single taskwarrior word."""
+    terms = [
+        f"id != {start}" if start == end else f"(id < {start} or id > {end})"
+        for start, end in intervals(ids)
+    ]
+    return f"({' and '.join(terms)})"
+
+
+def validate(ids: list[int]) -> str | None:
+    if not ids:
+        return "не указано ни одного id"
+    if 0 in ids:
+        return "id 0 не существует — нумерация начинается с 1"
+    if len(set(ids)) > MAX_IDS:
+        return f"{len(set(ids))} id — больше предела {MAX_IDS}"
+    return None
+
+
+def main(argv: list[str]) -> int:
+    words = argv[1:]
+    dry_run = bool(words) and words[0] in ("-n", "--dry-run")
+    if dry_run:
+        words = words[1:]
+
+    if not words:
+        print(__doc__.strip().splitlines()[-3], file=sys.stderr)
+        return 2
+
+    try:
+        ids, rest = split_argv(words)
+    except ValueError as e:
+        print(f"task-not: {e}", file=sys.stderr)
+        return 1
+
+    error = validate(ids)
+    if error:
+        print(f"task-not: {error}", file=sys.stderr)
+        return 1
+
+    args = [build_filter(ids), *rest]
+    if dry_run:
+        print(shlex.join([TASK_BIN, *args]))
+        return 0
+    return exec_task(args)
+
+
+class TestParseIdSpec(unittest.TestCase):
+    def test_single_id(self):
+        self.assertEqual(parse_id_spec("24"), [24])
+
+    def test_comma_list(self):
+        self.assertEqual(parse_id_spec("24,47,20"), [24, 47, 20])
+
+    def test_range(self):
+        self.assertEqual(parse_id_spec("28-31"), [28, 29, 30, 31])
+
+    def test_mixed(self):
+        self.assertEqual(parse_id_spec("20-22,33"), [20, 21, 22, 33])
+
+    def test_degenerate_range(self):
+        self.assertEqual(parse_id_spec("7-7"), [7])
+
+    def test_reversed_range_is_rejected(self):
+        with self.assertRaises(ValueError):
+            parse_id_spec("30-20")
+
+    def test_non_id_words(self):
+        for word in ("master", "sche.not:tod", "+tag", "project:x", "-n", "", "1,", "a-b"):
+            self.assertIsNone(parse_id_spec(word), word)
+
+
+class TestSplitArgv(unittest.TestCase):
+    def test_ids_then_filter_and_report(self):
+        ids, rest = split_argv(["20-21", "33", "sche.not:tod", "master"])
+        self.assertEqual(ids, [20, 21, 33])
+        self.assertEqual(rest, ["sche.not:tod", "master"])
+
+    def test_ids_only(self):
+        self.assertEqual(split_argv(["24,47"]), ([24, 47], []))
+
+    def test_no_ids(self):
+        self.assertEqual(split_argv(["master"]), ([], ["master"]))
+
+    def test_id_after_filter_is_rejected(self):
+        with self.assertRaises(ValueError) as cm:
+            split_argv(["24", "project:x", "47"])
+        self.assertIn("47", str(cm.exception))
+
+
+class TestIntervals(unittest.TestCase):
+    def test_sorts_and_dedupes(self):
+        self.assertEqual(intervals([5, 1, 5]), [(1, 1), (5, 5)])
+
+    def test_coalesces_adjacent(self):
+        self.assertEqual(intervals([3, 1, 2, 7]), [(1, 3), (7, 7)])
+
+
+class TestBuildFilter(unittest.TestCase):
+    def test_single_id(self):
+        self.assertEqual(build_filter([24]), "(id != 24)")
+
+    def test_scattered_ids(self):
+        self.assertEqual(build_filter([24, 47]), "(id != 24 and id != 47)")
+
+    def test_range_becomes_one_term(self):
+        self.assertEqual(build_filter([20, 21, 22]), "((id < 20 or id > 22))")
+
+    def test_mixed(self):
+        self.assertEqual(
+            build_filter([33, 20, 21, 22]),
+            "((id < 20 or id > 22) and id != 33)",
+        )
+
+
+class TestValidate(unittest.TestCase):
+    def test_accepts_ids(self):
+        self.assertIsNone(validate([1, 2]))
+
+    def test_rejects_empty(self):
+        self.assertIn("ни одного id", validate([]))
+
+    def test_rejects_zero(self):
+        self.assertIn("id 0", validate([0, 5]))
+
+    def test_rejects_oversized_batch(self):
+        self.assertIn("предела", validate(list(range(1, MAX_IDS + 2))))
+
+
+class TestMain(unittest.TestCase):
+    @patch(f"{__name__}.exec_task", return_value=0)
+    def test_passes_filter_and_rest_to_task(self, run):
+        self.assertEqual(main(["task-not", "20-21", "33", "sche.not:tod", "master"]), 0)
+        self.assertEqual(
+            run.call_args.args[0],
+            ["((id < 20 or id > 21) and id != 33)", "sche.not:tod", "master"],
+        )
+
+    @patch(f"{__name__}.exec_task", return_value=0)
+    def test_filter_is_a_single_argument(self, run):
+        main(["task-not", "24", "47"])
+        self.assertEqual(len(run.call_args.args[0]), 1)
+
+    @patch(f"{__name__}.exec_task", return_value=3)
+    def test_propagates_task_exit_code(self, _):
+        self.assertEqual(main(["task-not", "24"]), 3)
+
+    @patch(f"{__name__}.exec_task")
+    def test_dry_run_prints_and_runs_nothing(self, run):
+        with patch("sys.stdout") as out:
+            self.assertEqual(main(["task-not", "-n", "24", "master"]), 0)
+        run.assert_not_called()
+        printed = "".join(call.args[0] for call in out.write.call_args_list)
+        self.assertIn("'(id != 24)' master", printed)
+
+    @patch(f"{__name__}.exec_task")
+    def test_no_arguments_prints_usage(self, run):
+        with patch("sys.stderr") as err:
+            self.assertEqual(main(["task-not"]), 2)
+        run.assert_not_called()
+        self.assertIn("Usage", "".join(c.args[0] for c in err.write.call_args_list))
+
+    @patch(f"{__name__}.exec_task")
+    def test_filter_without_ids_is_rejected(self, run):
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-not", "master"]), 1)
+        run.assert_not_called()
+
+    @patch(f"{__name__}.exec_task")
+    def test_reversed_range_is_rejected(self, run):
+        with patch("sys.stderr"):
+            self.assertEqual(main(["task-not", "30-20"]), 1)
+        run.assert_not_called()
+
+
+import json  # noqa: E402  (integration tests only)
+import os  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
+HOOKS_DIR = Path.home() / ".config" / ".task" / "hooks"
+
+
+@unittest.skipUnless(shutil.which(TASK_BIN), "taskwarrior is not installed")
+@unittest.skipUnless(REPO_TASKRC.is_file(), f"{REPO_TASKRC} not found")
+class TestAgainstRealTaskwarrior(unittest.TestCase):
+    """End-to-end on a throwaway database with the real reports and hooks."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        data = root / "data"
+        (data / "hooks").mkdir(parents=True)
+        for hook in HOOKS_DIR.glob("on-*") if HOOKS_DIR.is_dir() else []:
+            shutil.copy(hook, data / "hooks" / hook.name)
+
+        taskrc = root / "taskrc"
+        taskrc.write_text(
+            f"include {REPO_TASKRC}\n"
+            f"data.location={data}\n"  # after the include, so it wins
+            "context=none\n"
+        )
+        self.saved_taskrc = os.environ.get("TASKRC")
+        os.environ["TASKRC"] = str(taskrc)
+
+        # Isolation is asserted, never assumed.
+        self.assertEqual(self.task("_get", "rc.data.location").strip(), str(data))
+        self.assertEqual(self.task("count").strip(), "0")
+
+        for i in range(1, 11):
+            self.task("add", f"probe {i}")
+        self.task("3", "modify", "scheduled:today")
+        self.task("8", "modify", "scheduled:today")
+
+    def tearDown(self):
+        if self.saved_taskrc is None:
+            os.environ.pop("TASKRC", None)
+        else:
+            os.environ["TASKRC"] = self.saved_taskrc
+        self.tmp.cleanup()
+
+    def task(self, *args) -> str:
+        result = subprocess.run(
+            [TASK_BIN, "rc.verbose=nothing", "rc.confirmation=0", "rc.hooks=0", *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"`task {' '.join(args)}` failed: {result.stderr.strip()}")
+        return result.stdout
+
+    def ids_of(self, filter_word: str, *rest: str) -> list[int]:
+        raw = self.task(filter_word, *rest, "export").strip()
+        return sorted(t["id"] for t in json.loads(raw or "[]"))
+
+    def test_native_comma_list_in_id_not_is_the_bug_this_util_exists_for(self):
+        # Documents taskwarrior 3.5 behaviour: the sugar is accepted and ignored,
+        # so the report comes back complete instead of filtered.
+        self.assertEqual(self.ids_of("id.not:2,4,6"), list(range(1, 11)))
+
+    def test_generated_filter_excludes_the_ids(self):
+        ids, _ = split_argv(["2,4-6"])
+        self.assertEqual(self.ids_of(build_filter(ids)), [1, 3, 7, 8, 9, 10])
+
+    def test_generated_filter_composes_with_another_filter(self):
+        ids, rest = split_argv(["2,4-6", "sche.not:tod"])
+        self.assertEqual(self.ids_of(build_filter(ids), *rest), [1, 7, 9, 10])
+
+    def test_matches_repeated_id_not_words(self):
+        native = self.ids_of("id.not:2", "id.not:4", "id.not:6")
+        self.assertEqual(self.ids_of(build_filter([2, 4, 6])), native)
+
+    def test_runs_a_real_report_without_blocking_on_a_prompt(self):
+        # stdin is inherited by design, so a pty that never answers proves the
+        # report path asks nothing. subprocess PIPE would close and hide a hang.
+        master, slave = os.openpty()
+        proc = subprocess.Popen(
+            [sys.executable, __file__, "2,4-6", "master"],
+            stdin=slave,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        os.close(slave)
+        try:
+            out, err = proc.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.fail("task-not blocked waiting for input")
+        finally:
+            os.close(master)
+
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertIn("probe 1", out)
+        self.assertNotIn("probe 5", out)
+
+    def test_alias_declared_in_the_repo_taskrc_works_end_to_end(self):
+        # The quotes around the path are mandatory: unquoted, taskwarrior's lexer
+        # reads it as a description pattern and tries to run `/` as the command.
+        alias = [
+            line.strip()
+            for line in REPO_TASKRC.read_text().splitlines()
+            if line.strip().startswith("alias.not=")
+        ]
+        self.assertEqual(len(alias), 1, "alias.not is not declared in the repo taskrc")
+        self.assertIn(f'execute "{Path(__file__).name}"', alias[0].replace("$HOME/.local/bin/", ""))
+
+        out = self.task("not", "2,4-6", "master")
+        self.assertIn("probe 1", out)
+        self.assertNotIn("probe 5", out)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "test":
+        sys.argv.pop(1)
+        unittest.main()
+    else:
+        sys.exit(main(sys.argv))

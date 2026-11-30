@@ -52,6 +52,70 @@ vim.keymap.set({ "n" }, "<leader>zt", function()
     vim.api.nvim_set_current_dir(vault)
 end, { desc = "Grep notes" })
 
+vim.keymap.set({ "n" }, "<leader>zz", function()
+    local line = vim.api.nvim_get_current_line()
+    local col = vim.api.nvim_win_get_cursor(0)[2] + 1
+    local search_start = 1
+
+    ::search::
+    local link_start, link_end = line:find("%[%[.-%]%]", search_start)
+
+    -- no matches
+    if not link_start or not link_end then return end
+
+    -- search for a next match
+    if col < link_start or col > link_end then
+        search_start = link_end
+        goto search
+    end
+
+    local link_text = line:sub(link_start + #"[[", link_end - #"]]")
+
+    local note_name = link_text
+
+    if link_text:find("|.-|.-$") then
+        vim.notify("invalid wiki-link: contains more than 1 alias", vim.log.levels.ERROR)
+        return
+    end
+
+    local alias_start, alias_end = link_text:find("|.-$")
+    if alias_start and alias_end then
+        note_name = link_text:sub(0, alias_start - 1)
+    end
+
+    local method = "textDocument/definition"
+    local bufnr = vim.api.nvim_get_current_buf()
+    local win = vim.api.nvim_get_current_win()
+
+    if not next(vim.lsp.get_clients { method = method, bufnr = bufnr }) then
+        edit_note(note_name)
+        return
+    end
+
+    -- vim.lsp.buf.definition() bails out with a "No locations found" notify
+    -- before ever calling on_list when there are no results, so we can't use
+    -- it to detect a missing note; issue the same request ourselves instead.
+    vim.lsp.buf_request_all(bufnr, method, function(client)
+        return vim.lsp.util.make_position_params(win, client.offset_encoding)
+    end, function(results)
+        local items = {}
+        for client_id, res in pairs(results) do
+            local client = assert(vim.lsp.get_client_by_id(client_id))
+            local locations = res and res.result
+            if locations then
+                locations = vim.islist(locations) and locations or { locations }
+                vim.list_extend(items, vim.lsp.util.locations_to_items(locations, client.offset_encoding))
+            end
+        end
+
+        if #items == 0 then
+            edit_note(note_name)
+            return
+        end
+
+        vim.lsp.buf.definition()
+    end)
+end, { desc = "Edit note under cursor" })
 vim.keymap.set({ "n" }, "<leader>zn", function()
     vim.ui.input({ prompt = "Title: " }, function(input)
         if input then

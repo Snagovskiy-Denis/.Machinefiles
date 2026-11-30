@@ -35,30 +35,31 @@ context.w.write=scheduled:6days
 
 
 # UDA stands for User Defined Arguments
-## Esimate — how much time will task occupy
+## Esimate - approximate time remaining to complete the task
 uda.estimate.label=⏳
 uda.estimate.type=duration
 
-uda.resistance.label=👿
-uda.resistance.type=string
-uda.resistance.values=gremlin,demon,treshold
+## Deferred - how many times I postponed the task; see `task defer`
+uda.deferred.label=↩
+uda.deferred.type=string
 
 uda.await.label=Awaits
 uda.await.type=string
 
 # report
 default.command=master
-report.master.columns=id,entry.age,priority,scheduled.remaining,estimate,description,due.relative,project,resistance,await,tags,urgency
+report.master.columns=id,priority,scheduled.relative,estimate,description,due.relative,project,deferred,await,tags,urgency
 # use description.count to replace annotations with annotations count
+# use scheduled.remaining to countdown
 report.master.sort=urgency-
 report.master.filter=status:pending -WAITING limit:page
 
 report.waiting.columns=id,start.active,entry.age,depends.indicator,priority,project,tags,recur.indicator,wait,wait.remaining,scheduled,due,until,estimate,description
 report.waiting.labels=ID,A,Age,D,P,Project,Tags,R,Wait,Remaining,Sched,Due,Until,Estimate,Description
 
-report.retro.labels=UUID,Done,Project,👿,Tags,R,Description
+report.retro.labels=UUID,Done,Project,Tags,R,Description
 report.retro.description=Completed tasks for last week
-report.retro.columns=uuid.short,end,project,resistance,tags,recur.indicator,description
+report.retro.columns=uuid.short,end,project,tags,recur.indicator,description
 report.retro.sort=project-/,end+
 report.retro.filter=status:completed end > today-1w
 
@@ -121,6 +122,19 @@ uda.taskwarrior-tui.shortcuts.1=/usr/bin/taskopen
 alias.open=execute taskopen
 alias.addnote=execute /usr/share/taskopen/scripts/addnote  # usage: task addnote 127 && taskopen 127
 alias.editnote=execute "$HOME/.local/bin/editnote"  # usage: task editnote 127
+
+## task-defer — count postponements, see uda.deferred
+alias.defer=execute "$HOME/.local/bin/task-defer"  # usage: task defer 127
+
+## task-hold — put a task on hold, see uda.await and tag wait
+alias.hold=execute "$HOME/.local/bin/task-hold"  # usage: task hold 127 ожидаем ответ а3
+alias.unhold=execute "$HOME/.local/bin/task-hold" off  # usage: task unhold 127
+
+## task-not — отчёт без перечисленных id (id.not: не понимает списки и диапазоны)
+alias.not=execute "$HOME/.local/bin/task-not"  # usage: task not 20-30,33,47 sche.not:tod master
+
+## task-do — стартует задачу и отсчитывает её uda.estimate, см. termdown
+alias.do=execute "$HOME/.local/bin/task-do"  # usage: task do | task do 127 | task do 127 25m
 
 
 # End of file

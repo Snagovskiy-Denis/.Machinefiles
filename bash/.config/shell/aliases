@@ -22,7 +22,6 @@ alias s="sudo "
 # Abbreviate long commands
 alias t="task"
 complete -o nospace -F _task t # autocompletion for alias
-alias taks="task" # errorless experience
 alias py="python"
 alias ipy="ipython"
 alias gorepl="yaegi"
@@ -39,9 +38,13 @@ alias f="dmconf"
 alias el="e ${LEDGER_FILE}"
 alias ztl="cd ${ZETTELKASTEN}/Z"
 alias zdb="sqlite3 ${ZETTELKASTEN_DB}"
+alias ai="claude"
+alias ta="tmux attach || tmux new"
+alias revdiff="revdiff --vim-motion "
 
 alias ll="ls -Al --group-directories-first"
 alias cb="xsel --clipboard"  # if piped copy to clipboard else print cb
+alias cb-img="xsel -selection clipboard -t image/png -o "
 
 # "New" commands
 alias ps\?="ps aux | rg"
@@ -58,7 +61,7 @@ alias ytac="cb | yta --batch-file -"  # yta link from clipboard
 alias ytc=" cb | yt  --batch-file -"
 
 trans   () { command trans "$*"; }
-transru () { command trans ru:en "$*"; }  # tru instead of tr beacuse of task completion
+transru () { command trans ru:en "$*"; }
 
 alias vpn-ip="curl --silent https://api.country.is | jq"
 
@@ -67,27 +70,11 @@ alias t5=" termdown 5min && mpv ~/Data/Music/alarm.mp3 ; exit"
 alias t10="termdown 10min && mpv ~/Data/Music/alarm.mp3 ; exit"
 alias t15="termdown 15min && mpv ~/Data/Music/alarm.mp3 ; exit"
 tn () { termdown $(calc $1*60) $2 && mpv "${HOME}/Data/Music/alarm.mp3"; }
-tnt() {
-    minutes=$(calc "$1"*60)
-    most_urgent_task="$(task export next | jq --raw-output .[0].description)"
-    alarm="${HOME}/Data/Music/alarm.mp3"
-    termdown $minutes --title "$most_urgent_task" && mpv "$alarm"
-}
-tnte() {
-    most_urgent_task="$(task export next | jq --raw-output .[0])"
-    most_urgent_task_desc="$(echo $most_urgent_task | jq --raw-output .description)"
-    most_urgent_task_est="$(echo $most_urgent_task | jq --raw-output .estimate | sed 's/PT//' | tr '[:upper:]' '[:lower:]')"
-    most_urgent_task="$(task export next | jq --raw-output .[0].description)"
-    alarm="${HOME}/Data/Music/alarm.mp3"
-    termdown --no-art \
-        $most_urgent_task_est \
-        --title "$most_urgent_task_desc" \
-        && mpv "$alarm"
-}
 
 # Errorless experience
 alias :q="exit"
 alias :Q="exit"
+alias taks="task"
 
 # packaging + environments
 alias vc="python -m venv ./venv"

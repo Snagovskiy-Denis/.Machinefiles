@@ -44,9 +44,13 @@ export ZETTELKASTEN_DB="${ZETTELKASTEN}/db.sqlite3"
 export USER_ICONS="${XDG_DATA_HOME}/icons/self"
 export USER_BKP="${HOME}/.local/bkp/"
 
+# LAN settings
+export AI_SERVER_DOMAIN="linuxnb-denis-snagovskiy-BYOD-426054E32650820009.local"
+
 # Other program settings:
 export LESS='-R --use-color -Dd+r$Du+b'
 export PYTHONBREAKPOINT=ipdb.set_trace  # python breakpoint() calls ipdb now
+export OPENSPEC_TELEMETRY=0
 
 export LEDGER_FILE="${ZETTELKASTEN}/me.ldg"
 
