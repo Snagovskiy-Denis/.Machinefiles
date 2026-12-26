@@ -470,3 +470,62 @@ map({ "n" }, "<leader>yr", function()
     vim.fn.setreg("+", rel_path)
     vim.notify("Copied relative path: " .. rel_path)
 end, { desc = "Yank relative filename" })
+
+--- resume protocol (OSC 7577): lets rex reopen nvim after a server restart
+--- https://www.superlogical.com/rex/docs/customize/resume-rules.md#example-neovim-sessions
+local token = vim.env.OSC7577_TOKEN
+vim.env.OSC7577_TOKEN = nil
+
+-- persistence.nvim saves only on exit, which is too late for rex, so keep a
+-- separate session file per rex pane, up to date while nvim is running.
+-- It's in a subdirectory to stay out of the persistence.select list.
+if token and vim.env.REX_BLOCK and not vim.o.diff then
+    local dir = vim.fn.stdpath("state") .. "/sessions/rex"
+    local session = dir .. "/" .. vim.env.REX_BLOCK:gsub("^block:", "") .. ".vim"
+    vim.fn.mkdir(dir, "p")
+
+    local function report()
+        local argv = { "nvim", "-S", session }
+        for i, arg in ipairs(argv) do argv[i] = vim.base64.encode(arg) end
+        -- This process is Neovim's server. The terminal runs its parent, the TUI.
+        local body = ("pid=%d:time=%d:argv=%s"):format(
+            vim.uv.os_getppid(), os.time(), table.concat(argv, ","))
+        local mac = vim.fn.sha256(body .. ":" .. token)
+        vim.api.nvim_ui_send("\27]7577;" .. body .. ":mac=" .. mac .. "\27\\")
+    end
+
+    local function has_files()
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do
+            if vim.bo[b].buflisted and vim.bo[b].buftype == "" and vim.api.nvim_buf_get_name(b) ~= ""
+                and not vim.tbl_contains({ "gitcommit", "gitrebase", "jj" }, vim.bo[b].filetype) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local reported = false
+    local function save()
+        if not has_files() or vim.fn.getcmdwintype() ~= "" then return end
+        local this_session = vim.v.this_session
+        local ok = pcall(vim.cmd, "silent mksession! " .. vim.fn.fnameescape(session))
+        vim.v.this_session = this_session
+        if ok and not reported then
+            report()
+            reported = true
+        end
+    end
+
+    local timer = assert(vim.uv.new_timer())
+    local group = vim.api.nvim_create_augroup("rex_resume", { clear = true })
+    vim.api.nvim_create_autocmd({
+        "VimEnter", "SessionLoadPost", "BufWinEnter", "BufWritePost", "BufDelete",
+        "WinClosed", "TabClosed", "DirChanged", "CursorHold", "FocusLost",
+    }, {
+        group = group,
+        callback = function()
+            timer:start(500, 0, vim.schedule_wrap(save))
+        end,
+    })
+    vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function() timer:stop() end })
+end

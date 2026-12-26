@@ -12,7 +12,8 @@
 
 verbose=blank,footnote,label,new-id,affected,edit,special,project,sync,unwait
 
-data.location=~/.config/.task
+data.location=~/.local/share/taskwarrior  # $XDG_DATA_HOME
+hooks.location=~/.config/taskwarrior/hooks
 weekstart=Monday
 
 include ./theme
@@ -78,11 +79,11 @@ urgency.blocked.coefficient=-3
 urgency.annotations.coefficient=0
 urgency.user.tag.retro.coefficient=0.3
 urgency.user.project..coefficient=-1
-urgency.user.tag.red.coefficient=0.2
+urgency.due.coefficient=5
 
 # Priority goals
-urgency.user.project.lvlup2.coefficient=0.5
-urgency.user.project.worldwide.coefficient=1
+urgency.user.project.LVLUP2.coefficient=1.5
+urgency.user.project.policy.coefficient=0.7
 
 
 # work

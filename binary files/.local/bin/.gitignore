@@ -1,2 +1,7 @@
 golangci-lint
 askai
+openspec
+zk-chat
+# provided by the newsboat package
+linkhandler
+plannotator

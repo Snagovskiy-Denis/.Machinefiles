@@ -92,6 +92,7 @@ groups = [
             DropDown(
                 "terminal",
                 guess_terminal(),  # pyright: ignore
+                width=0.8,
                 height=0.8,
                 y=0.05,
             ),

@@ -48,6 +48,17 @@ from unittest.mock import patch
 TASK_BIN = "task"
 TERMDOWN_BIN = "termdown"
 MPV_BIN = "mpv"
+MPV_ARGS = [
+    # The alarm is a sound, not a session: mpv gives up the keyboard rather than
+    # competing for the terminal curses has just released. NOT --no-terminal,
+    # which also silences mpv's own diagnostics (a dead audio device then exits
+    # with code 2 and not a word about why).
+    "--no-input-terminal",
+    # NOT --really-quiet. An audio-only file plus a failed audio device means
+    # mpv has nothing to play and exits at once — silently, if its errors are
+    # suppressed. Errors are the one thing worth hearing about here.
+    "--msg-level=all=error",
+]
 # TASK_DO_ALARM exists so the end-to-end test can point the alarm at a file that
 # makes no noise; nothing else is expected to set it.
 ALARM = Path(os.environ.get("TASK_DO_ALARM") or Path.home() / "Data" / "Music" / "alarm.mp3")
@@ -324,12 +335,24 @@ def play_alarm() -> None:
     if not shutil.which(MPV_BIN):
         print(f"task-do: {MPV_BIN} не установлен — будильник пропущен", file=sys.stderr)
         return
+    # Visible on purpose: when no sound comes out, this line is what tells you
+    # whether the alarm was never reached or mpv played nothing.
+    print("task-do: ♪ будильник — Ctrl-C чтобы заглушить", file=sys.stderr)
     try:
-        subprocess.run([MPV_BIN, "--really-quiet", str(ALARM)], check=False)
+        played = subprocess.run(
+            [MPV_BIN, *MPV_ARGS, str(ALARM)],
+            # mpv owns no input here; a terminal left in curses' state is not
+            # something to hand to it.
+            stdin=subprocess.DEVNULL,
+            check=False,
+        ).returncode
     except KeyboardInterrupt:
         # Ctrl-C is how you silence the alarm, not an error: mpv already died
         # from the same SIGINT. Without this the countdown ends in a traceback.
-        pass
+        return
+    if played != 0:
+        print(f"task-do: {MPV_BIN} вышел с кодом {played} — будильник не прозвучал",
+              file=sys.stderr)
 
 
 def main(argv: list[str]) -> int:
@@ -630,7 +653,35 @@ class TestPlayAlarm(unittest.TestCase):
 
     def test_ctrl_c_silences_the_alarm_without_a_traceback(self):
         with patch(f"{__name__}.subprocess.run", side_effect=KeyboardInterrupt):
-            play_alarm()  # must not raise
+            with patch("sys.stderr"):
+                play_alarm()  # must not raise
+
+    def test_mpv_gives_up_the_keyboard_but_keeps_its_voice(self):
+        with patch(f"{__name__}.subprocess.run") as run, patch("sys.stderr"):
+            run.return_value.returncode = 0
+            play_alarm()
+        args = run.call_args.args[0]
+        self.assertIn("--no-input-terminal", args)
+        self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+        # --no-terminal would also swallow mpv's error output, and
+        # --really-quiet would hide 'could not initialize audio device' — the
+        # failure that makes an audio-only file exit instantly and silently.
+        self.assertNotIn("--no-terminal", args)
+        self.assertNotIn("--really-quiet", args)
+
+    def test_a_failed_alarm_is_reported(self):
+        with patch(f"{__name__}.subprocess.run") as run, patch("sys.stderr") as err:
+            run.return_value.returncode = 2
+            play_alarm()
+        printed = "".join(c.args[0] for c in err.write.call_args_list if c.args)
+        self.assertIn("не прозвучал", printed)
+
+    def test_ringing_is_announced(self):
+        with patch(f"{__name__}.subprocess.run") as run, patch("sys.stderr") as err:
+            run.return_value.returncode = 0
+            play_alarm()
+        printed = "".join(c.args[0] for c in err.write.call_args_list if c.args)
+        self.assertIn("будильник", printed)
 
     def test_a_missing_alarm_file_is_only_a_warning(self):
         with patch(f"{__name__}.ALARM") as alarm, patch(f"{__name__}.subprocess.run") as run:
@@ -809,8 +860,8 @@ class TestMain(unittest.TestCase):
         self.assertNotIn("stop", [a for call in run.call_args_list for a in call.args[0]])
 
 
-REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
-HOOKS_DIR = Path.home() / ".config" / ".task" / "hooks"
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskwarrior" / "taskrc"
+HOOKS_DIR = Path.home() / ".config" / "taskwarrior" / "hooks"
 
 
 @unittest.skipUnless(shutil.which(TASK_BIN), "taskwarrior is not installed")
@@ -832,6 +883,7 @@ class TestAgainstRealTaskwarrior(unittest.TestCase):
         taskrc.write_text(
             f"include {REPO_TASKRC}\n"
             f"data.location={data}\n"  # after the include, so it wins
+            f"hooks.location={data / 'hooks'}\n"
             "context=t\n"  # the context this util must respect
         )
         self.saved_taskrc = os.environ.get("TASKRC")

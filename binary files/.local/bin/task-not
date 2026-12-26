@@ -277,8 +277,8 @@ import shutil  # noqa: E402
 import tempfile  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
-HOOKS_DIR = Path.home() / ".config" / ".task" / "hooks"
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskwarrior" / "taskrc"
+HOOKS_DIR = Path.home() / ".config" / "taskwarrior" / "hooks"
 
 
 @unittest.skipUnless(shutil.which(TASK_BIN), "taskwarrior is not installed")
@@ -298,6 +298,7 @@ class TestAgainstRealTaskwarrior(unittest.TestCase):
         taskrc.write_text(
             f"include {REPO_TASKRC}\n"
             f"data.location={data}\n"  # after the include, so it wins
+            f"hooks.location={data / 'hooks'}\n"
             "context=none\n"
         )
         self.saved_taskrc = os.environ.get("TASKRC")

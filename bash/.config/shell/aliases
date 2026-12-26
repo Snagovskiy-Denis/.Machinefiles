@@ -36,11 +36,12 @@ alias se="s e"
 alias o="xdg-open"
 alias f="dmconf"
 alias el="e ${LEDGER_FILE}"
-alias ztl="cd ${ZETTELKASTEN}/Z"
+alias ztl="cd ${ZETTELKASTEN}"
 alias zdb="sqlite3 ${ZETTELKASTEN_DB}"
 alias ai="claude"
 alias ta="tmux attach || tmux new"
 alias revdiff="revdiff --vim-motion "
+alias wifi="iwctl"
 
 alias ll="ls -Al --group-directories-first"
 alias cb="xsel --clipboard"  # if piped copy to clipboard else print cb

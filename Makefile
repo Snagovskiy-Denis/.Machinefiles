@@ -10,6 +10,18 @@ check-dotfiles:  # dry run for install-dotfiles command
 install-dotfiles: check-dotfiles  # create symlinks for dotfiles
 	stow */ --target="${HOME}"
 
+.PHONY: test-install
+test-install:  # install dotfiles from git index into a temporary HOME, as on a clean machine
+	./test-install.sh
+
+.PHONY: setup-credstore
+setup-credstore:  # save a line of a pass entry for cron jobs, e.g. make setup-credstore entry=cronometer.com line=1
+	@./setup-credstore.sh "$(entry)" "$(line)"
+
+.PHONY: test-setup-credstore
+test-setup-credstore:  # test setup-credstore with dummy secrets in a temporary HOME
+	./test-setup-credstore.sh
+
 .PHONY: install-native
 install-native:  # install native packages
 	pacman -S --noconfirm - < ./programs/.config/.pacman-native.list

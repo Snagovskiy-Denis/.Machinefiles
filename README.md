@@ -9,6 +9,8 @@
 
 3. Run `make help` to get commands explanations
 
+Before pushing, run `make test-install` to check that staged and committed files install on a clean machine.
+
 
 # Misc
 

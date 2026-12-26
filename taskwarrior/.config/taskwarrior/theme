@@ -16,11 +16,14 @@ color.debug=color6
 # Task state
 color.completed=
 color.deleted=
-color.recurring=color4
+color.recurring=
 color.scheduled=
 color.until=
 color.blocked=color0 on color10
 color.blocking=color15 on color10
+color.due=color9
+color.due.today=color1
+color.overdue=
 
 # Project
 color.project.none=
@@ -29,11 +32,6 @@ color.project.none=
 color.tag.next=
 color.tag.none=
 color.tagged=
-
-# Due
-color.due=color9
-color.due.today=color1
-color.overdue=color5
 
 # Report: burndown
 color.burndown.done=color0 on color6
@@ -69,12 +67,13 @@ color.undo.after=color2
 color.undo.before=color1
 
 # Accents
-color.tag.joy=rgb515
 color.tag.exploratory=rgb325  # requires research / grooming
 #color.tag.PROJECT=cyan  # conflicts with other tags, color.project does not work
 color.project.LVLUP2=cyan
-color.tag.INSTANCE=green
+color.project.policy=cyan
+
 color.tag.blocked=on color8
+
 color.tag.decompose=yellow
 color.tag.projectize=black on yellow
 
@@ -85,10 +84,10 @@ color.uda.priority.L=none
 color.active=none
 
 # work
-#color.tag.registry=red
-#color.tag.alert=yellow
-#color.tag.boss=blue on white
-#color.tag.ticket=rgb325
-#color.tag.wait=on gray12
-#color.tag.support=cyan
-#color.tag.question=yellow
+color.tag.registry=red
+color.tag.alert=yellow
+color.tag.boss=blue on white
+color.tag.ticket=rgb325
+color.tag.wait=on gray12
+color.tag.support=cyan
+color.tag.question=yellow

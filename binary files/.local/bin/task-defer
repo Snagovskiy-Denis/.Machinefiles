@@ -355,8 +355,8 @@ class TestMain(unittest.TestCase):
             self.assertEqual(main(["task-defer", "36"]), 1)
 
 
-REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskrc"
-TIMEWARRIOR_HOOK = Path.home() / ".config" / ".task" / "hooks" / "on-modify.timewarrior"
+REPO_TASKRC = Path(__file__).resolve().parents[3] / "taskwarrior" / ".config" / "taskwarrior" / "taskrc"
+TIMEWARRIOR_HOOK = Path.home() / ".config" / "taskwarrior" / "hooks" / "on-modify.timewarrior"
 
 
 class TestTaskrcDeclaration(unittest.TestCase):
@@ -390,6 +390,7 @@ class TestAgainstRealTaskwarrior(unittest.TestCase):
         taskrc.write_text(
             f"include {REPO_TASKRC}\n"
             f"data.location={data}\n"
+            f"hooks.location={data / 'hooks'}\n"
             "context=none\n"
         )
         self.saved_taskrc = os.environ.get("TASKRC")
