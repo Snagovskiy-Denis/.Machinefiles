@@ -21,6 +21,8 @@ else
     # alone <CapsLock> sends <Escape>
     # <CapsLock> plus another_key sends <Control-another_key>
     setxkbmap -option ctrl:nocaps
+    # every running xcape sends its own <Escape>, so keep only one
+    pkill -x xcape
     xcape -e 'Control_L=Escape'
 
     # # alone <Space> sends <Space>

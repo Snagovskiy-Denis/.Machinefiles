@@ -27,7 +27,6 @@ vim.opt.keymap = "russian-jcukenwin"
 vim.opt.iminsert = 0 -- start insert using eng lang, not russian-jcukenwin
 vim.opt.imsearch = 0 -- same as above, but for search mode
 vim.opt.mouse = "a"  -- heresy
-vim.opt.hidden = true
 vim.opt.spelllang = "ru,en,la"
 vim.opt.background = "light"
 
@@ -68,7 +67,6 @@ vim.pack.add({
     -- autocomplete
     { src = "https://github.com/saghen/blink.cmp",                           version = "v1" },
     { src = "https://github.com/joelazar/blink-calc" },
-    { src = "https://github.com/L3MON4D3/LuaSnip" },
     { src = "https://github.com/rafamadriz/friendly-snippets" },
     -- git
     { src = "https://github.com/lewis6991/gitsigns.nvim" },
@@ -98,7 +96,7 @@ local lsp_langs = {
 }
 require "mason".setup {}
 require "mason-lspconfig".setup {
-    automatically_enable = false,
+    automatic_enable = false,
     ensure_installed = lsp_langs,
 }
 vim.lsp.enable(lsp_langs)
@@ -133,8 +131,6 @@ end
 dap.listeners.before.event_exited["dapui_config"] = function()
     dapui.close()
 end
-
-require "luasnip".setup { enable_autosnippets = true }
 
 require "blink.cmp".setup({
     signature = { enabled = true },
@@ -187,7 +183,6 @@ telescope.setup {
     defaults = {
         preview = { treesitter = true },
         color_devicons = true,
-        path_displays = { "smart" },
         sorting_strategy = "ascending",
         layout_config = {
             width = 0.75,
@@ -215,7 +210,6 @@ local map = vim.keymap.set
 
 local which_key = require "which-key"
 map({ "n" }, "<leader>?", which_key.show, { desc = "Which-key help" })
-map({ "n" }, "Y", "y$", { desc = "Yank to end of line" })
 map({ "n" }, "<leader>Qq", ":qa<cr>", { desc = "Gentle quit" })
 map({ "n" }, "<leader>Qf", ":qa!<cr>", { desc = "Force quit" })
 map({ "n" }, "<leader>h", "<cmd>:set hlsearch!<cr>", { desc = "Toggle highlight" })
@@ -230,7 +224,6 @@ end, { desc = "Highlight selection" })
 map({ "n" }, "<leader>e", "<cmd>Oil<cr>", { desc = "Explore" })
 map({ "n" }, "<leader>ch", "<cmd>cd %:h<cr><cmd>:pwd<cr>", { desc = "cd to Here" })
 map({ "n" }, "<leader>bd", ":bp | bd #<cr>", { desc = "Close buffer w/o split close" })
-map({ "n" }, "<leader>o", ":source " .. vim.fn.expand("$MYVIMRC") .. "<CR>")
 map({ "n" }, "<leader>O", ":restart<cr>")
 
 map({ "i", "c" }, "<C-F>", "<C-^>", { desc = "Toggle layout" })
@@ -390,12 +383,7 @@ map({ "n" }, "<leader>lk", function() vim.diagnostic.jump({ count = -1, float = 
     { desc = "Prev diagnostics" })
 map({ "n" }, "<leader>lR", vim.lsp.buf.rename, { desc = "Rename" })
 map({ "n" }, "<leader>la", vim.lsp.buf.code_action, { desc = "Action" })
-map({ "n" }, "<leader>lo", function()
-    for _, client in pairs(vim.lsp.get_clients { bufnr = 0 }) do
-        client:stop()
-    end
-    vim.defer_fn(vim.cmd.edit, 1000)
-end, { desc = "Restart LSP" })
+map({ "n" }, "<leader>lo", ":lsp restart<CR>", { desc = "Restart LSP" })
 
 local persistence = require "persistence"
 persistence.setup()

@@ -70,12 +70,10 @@ test -r ~/.bashrc && . ~/.bashrc
 
 
 # x session
-if [ -z "${DISPLAY}" ] && [ "${XDG_VTNR}" -eq 1 ]; then
+if [ -z "${DISPLAY}" ] && [ "${XDG_VTNR:-0}" -eq 1 ]; then
     exec startx "${XINITRC}"
 fi
 
-# without x session
+# without x session (in x session it is started once by autostart.sh)
 ${HOME}/.config/shell/keyboard.sh
-
-
 

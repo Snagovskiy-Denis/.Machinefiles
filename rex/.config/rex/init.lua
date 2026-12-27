@@ -1,4 +1,6 @@
 
+require("plannotator.annotate").setup{}
+
 rex.set("resume.trust.nvim", {
   command = { "nvim", "-S", rex.match.under("~/.local/state/nvim/sessions") },
 })
@@ -55,3 +57,4 @@ rex.action{
 }
 
 rex.bind("ctrl+shift+u", "open_url")
+rex.bind("ctrl+shift+space", "pane.copy_mode")
