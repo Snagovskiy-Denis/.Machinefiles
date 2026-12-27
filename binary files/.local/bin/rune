@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Start rex-rune with a small set of fonts: it scans all installed fonts before
+# showing its window, which takes seconds when there are thousands of them.
+# To add a font, link it into rex/.local/share/rex-rune/fonts.
+# More details: https://github.com/shuv1337/rex-rune/issues/524
+conf="${XDG_DATA_HOME:-$HOME/.local/share}/rex-rune/fonts.conf"
+[[ -r $conf ]] && export FONTCONFIG_FILE="$conf"
+exec /usr/bin/rex-rune "$@"

@@ -56,5 +56,8 @@ rex.action{
   end
 }
 
+-- my allacritty setup
 rex.bind("ctrl+shift+u", "open_url")
 rex.bind("ctrl+shift+space", "pane.copy_mode")
+-- end
+
