@@ -50,7 +50,6 @@ mouse = [
 
 
 _system_keys = [
-    Key([ALT], "F2", lazy.spawncmd(), desc="Run shell command"),
     Key([MOD], "Home", lazy.restart(), desc="Reload config"),
     Key(
         [MOD, SHIFT],
@@ -101,20 +100,17 @@ _application_launcher_keys = [
             Key([], "v", lazy.spawn("Telegram")),
             Key([], "x", lazy.spawn("discord")),
             Key([], "t", lazy.spawn("torbrowser-launcher")),
-            # Key([], "i", lazy.spawn("outline-client")),
             # TUI
             Key([], "u", lazy.spawn(terminal_with("taskwarrior-tui"))),
             Key([], "c", lazy.group["scratchpad"].dropdown_toggle("pomodoro")),
             Key([], "m", lazy.group["scratchpad"].dropdown_toggle("music")),
             Key([], "p", lazy.spawn(terminal_with("ipython"))),
-            Key([], "g", lazy.spawn(terminal_with("yaegi"))),
             Key([], "h", lazy.spawn(terminal_with("btop"))),
             Key([], "n", lazy.spawn(terminal_with("newsboat")), desc="RSS feed"),
             # Binaries & Scripts
             Key([], "j", lazy.spawn(terminal_with("oj"))),
-            Key([], "s", lazy.spawn("share")),
+            # Key([], "s", lazy.spawn("share")),
             Key([], "b", lazy.spawn("start_bluetooth_discovery")),
-            Key([], "y", lazy.spawn("switch_alacritty_font")),
             Key([], "k", lazy.spawn(str(Path.home() / ".config/shell/keyboard.sh"))),
         ],
     ),
@@ -167,7 +163,7 @@ _audio_and_cmus_keys = [
 _windows_keys = [
     # Other window-related
     Key(
-        [MOD],
+        [MOD, SHIFT],
         "f",
         lazy.window.toggle_fullscreen(),
         desc="Put the focused window to/from fullscreen mode",
@@ -179,8 +175,6 @@ _windows_keys = [
         desc="Put the focused window to/from floating mode",
     ),
     Key([MOD, SHIFT], "c", lazy.window.kill(), desc="Kill focused window"),
-    Key([MOD, SHIFT], "n", lazy.group.next_window()),
-    Key([MOD, SHIFT], "b", lazy.group.prev_window()),
 ]
 
 _layout_keys = [
@@ -197,31 +191,10 @@ _layout_keys = [
     Key([MOD, CTRL], "l", lazy.layout.grow_right()),
     Key([MOD, CTRL], "j", lazy.layout.grow_down()),
     Key([MOD, CTRL], "k", lazy.layout.grow_up()),
-    # Key([mod, ctrl], "n", lazy.layout.normilize(), desc="Reset win sizes"),
-    # Toggle between different layouts
+    # Others
     Key([MOD], "Tab", lazy.next_layout(), desc="Toggle between layouts"),
     Key([MOD, SHIFT], "Tab", lazy.prev_layout(), desc="in other direction"),
     Key([MOD], "period", lazy.next_screen(), desc="Next monitor"),
-    # Monad layout specifics
-    Key(
-        [MOD],
-        "semicolon",
-        lazy.layout.swap_main(),
-        desc="Switch focused slave and master (Monad layout)",
-    ),
-    # Column layout specifics
-    Key(
-        [MOD, CTRL],
-        "semicolon",
-        lazy.layout.swap_column_left(),
-        desc="Swap column; useful after toggle_fullscreen (Column layout)",
-    ),
-    Key(
-        [MOD, SHIFT],
-        "semicolon",
-        lazy.layout.toggle_split(),
-        desc="Toggle between split and unsplit sides of stack (Column layout)",
-    ),
     Key([MOD, CTRL], "n", lazy.hide_show_bar()),
 ]
 
