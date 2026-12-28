@@ -79,6 +79,16 @@ rex.bind(pane_leader .. ">k", "pane.focus.up")
 -- ctrl+w>hjkl moves between panes, the same as between nvim windows.
 -- Not a "ctrl+w>h" sequence: rex would swallow ctrl+w in nvim too.
 -- nvim gets ctrl+w forwarded and moves to a rex pane by itself (rex-navigator.nvim).
+local function nvim_running(process)
+    local fg = process and process.foreground
+    if not fg then return false end
+    if fg.name == "nvim" then return true end
+    -- A script that opens nvim (oj, dmconf) is reported instead of nvim itself,
+    -- but nvim is in the same process group, which is led by the script.
+    local res = rex.exec({ "pgrep", "-g", tostring(fg.pid), "-x", "nvim" }, { timeout = 0.5 })
+    return res ~= nil and res.ok
+end
+
 rex.action {
     name = "pane_prefix",
     title = "Pane Prefix (Ctrl+W)",
@@ -88,7 +98,7 @@ rex.action {
             session_id = ctx.session_id,
             block_id = ctx.block_id,
         })
-        if p and p.foreground and p.foreground.name == "nvim" then
+        if nvim_running(p) then
             local _, err = rex.call("block.event", {
                 session_id = ctx.session_id,
                 block_id = ctx.block_id,

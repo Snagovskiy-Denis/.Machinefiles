@@ -102,3 +102,10 @@ restart_wifi() {
     sudo rfkill unblock wlan
     sudo ip link set wlan0 up
 }
+
+rex-actions() {
+    local c
+    c=$(rex client ls --json | jq -r 'first(.. | .client_id? // empty)')
+    { rex -C "$c" actions; rex actions; } | fzf --query="$*"
+}
+
