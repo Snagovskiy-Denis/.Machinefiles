@@ -57,6 +57,7 @@ vim.pack.add({
     { src = "https://github.com/folke/persistence.nvim" },
     { src = "https://github.com/folke/which-key.nvim" },
     { src = "https://github.com/folke/flash.nvim" },
+    { src = "https://github.com/baggiponte/rex-navigator.nvim" },
     -- telescope
     { src = "https://github.com/nvim-telescope/telescope.nvim" },
     { src = "https://github.com/nvim-telescope/telescope-ui-select.nvim" },
@@ -517,3 +518,12 @@ if token and vim.env.REX_BLOCK and not vim.o.diff then
     })
     vim.api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function() timer:stop() end })
 end
+
+-- rex-navigator: at the edge of nvim windows <C-w>hjkl moves to the rex pane
+-- the other half is the ctrl+w binding in rex/init.lua
+require "rex-navigator".setup { mappings = false, wrap = false }
+for key, dir in pairs({ h = "Left", j = "Down", k = "Up", l = "Right" }) do
+    map({ "n" }, "<C-w>" .. key, "<Plug>(RexNavigate" .. dir .. ")", { desc = "Go " .. dir:lower() .. " (nvim/rex)" })
+end
+-- rex-navigator end
+

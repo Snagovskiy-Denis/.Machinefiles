@@ -6,7 +6,7 @@ export PATH="${PATH}$append_executables"
 export PYTHONPATH="${PYTHONPATH}$append_executables"
 
 # Default programs
-export TERMINAL=alacritty
+export TERMINAL=rex-rune
 export EDITOR=nvim
 export BROWSER=vivaldi-stable
 

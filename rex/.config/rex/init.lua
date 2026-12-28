@@ -60,19 +60,66 @@ rex.bind("ctrl+shift+u", "open_url")
 rex.bind("ctrl+shift+space", "pane.copy_mode")
 rex.bind("ctrl+shift+enter", "pane.split", { direction = "right" })
 rex.bind("ctrl+shift+alt+enter", "pane.split", { direction = "down" })
+rex.bind("ctrl+shift+r", "session.rename")
 -- end
 
--- vim-navigation
+-- vi-navigation
 rex.bind("ctrl+shift+l", "client.tab.next")
 rex.bind("ctrl+shift+h", "client.tab.previous")
 rex.bind("ctrl+shift+j", "session.next")
 rex.bind("ctrl+shift+k", "session.previous")
--- ctrl+k = session picker
+rex.bind("ctrl+k", "session.switch")
 
 local pane_leader = "ctrl+shift+m"
 rex.bind(pane_leader .. ">l", "pane.focus.right")
 rex.bind(pane_leader .. ">h", "pane.focus.left")
 rex.bind(pane_leader .. ">j", "pane.focus.down")
 rex.bind(pane_leader .. ">k", "pane.focus.up")
+
+-- ctrl+w>hjkl moves between panes, the same as between nvim windows.
+-- Not a "ctrl+w>h" sequence: rex would swallow ctrl+w in nvim too.
+-- nvim gets ctrl+w forwarded and moves to a rex pane by itself (rex-navigator.nvim).
+rex.action {
+    name = "pane_prefix",
+    title = "Pane Prefix (Ctrl+W)",
+    category = "Navigation",
+    run = function(ctx)
+        local p = rex.block.call("com.superlogical.terminal", "process", {
+            session_id = ctx.session_id,
+            block_id = ctx.block_id,
+        })
+        if p and p.foreground and p.foreground.name == "nvim" then
+            local _, err = rex.call("block.event", {
+                session_id = ctx.session_id,
+                block_id = ctx.block_id,
+                event = {
+                    type = "key",
+                    payload = {
+                        key = "key_w",
+                        mods = "ctrl",
+                        consumed_mods = "",
+                        text = "",
+                        unshifted_codepoint = 119,
+                        composing = false,
+                        action = "press",
+                    },
+                },
+            })
+            if err then error(err, 0) end
+            return
+        end
+        -- modes can be entered only with queue, and queue works only in an action
+        rex.client.queue("client.mode.enter", { name = "panes", once = true })
+    end,
+}
+rex.bind("ctrl+w", "pane_prefix")
+rex.bind("panes/h", "pane.focus.left")
+rex.bind("panes/j", "pane.focus.down")
+rex.bind("panes/k", "pane.focus.up")
+rex.bind("panes/l", "pane.focus.right")
+rex.bind("panes/ctrl+w", "pane.send_key", { key = "ctrl+w" }) -- delete word in shell
+
+rex.bind("ctrl+shift+z", "pane.zoom")
 -- end
+
 
