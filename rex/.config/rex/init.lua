@@ -60,21 +60,17 @@ rex.bind("ctrl+shift+u", "open_url")
 rex.bind("ctrl+shift+space", "pane.copy_mode")
 rex.bind("ctrl+shift+enter", "pane.split", { direction = "right" })
 rex.bind("ctrl+shift+alt+enter", "pane.split", { direction = "down" })
-rex.bind("ctrl+shift+r", "session.rename")
 -- end
+
+rex.bind("ctrl+shift+r", "session.rename")
+rex.bind("ctrl+k", "session.switch")
+rex.bind("ctrl+shift+a", "client.activity")
 
 -- vi-navigation
 rex.bind("ctrl+shift+l", "client.tab.next")
 rex.bind("ctrl+shift+h", "client.tab.previous")
 rex.bind("ctrl+shift+j", "session.next")
 rex.bind("ctrl+shift+k", "session.previous")
-rex.bind("ctrl+k", "session.switch")
-
-local pane_leader = "ctrl+shift+m"
-rex.bind(pane_leader .. ">l", "pane.focus.right")
-rex.bind(pane_leader .. ">h", "pane.focus.left")
-rex.bind(pane_leader .. ">j", "pane.focus.down")
-rex.bind(pane_leader .. ">k", "pane.focus.up")
 
 -- ctrl+w>hjkl moves between panes, the same as between nvim windows.
 -- Not a "ctrl+w>h" sequence: rex would swallow ctrl+w in nvim too.
@@ -128,8 +124,15 @@ rex.bind("panes/j", "pane.focus.down")
 rex.bind("panes/k", "pane.focus.up")
 rex.bind("panes/l", "pane.focus.right")
 rex.bind("panes/ctrl+w", "pane.send_key", { key = "ctrl+w" }) -- delete word in shell
+rex.bind("panes/w", "pane.focus_next")
+
+rex.bind("panes/-", "pane.resize", { direction = "top" }) -- doesn't work
+rex.bind("panes/shift+=", "pane.resize", { direction = "down" })
+rex.bind("panes/shift+.", "pane.resize", { direction = "right" })
+rex.bind("panes/shift+,", "pane.resize", { direction = "left" })
+
+rex.bind("panes/shift+h", "pane.move.left")
+rex.bind("panes/shift+l", "pane.move.right")
 
 rex.bind("ctrl+shift+z", "pane.zoom")
 -- end
-
-

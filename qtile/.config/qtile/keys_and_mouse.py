@@ -98,7 +98,6 @@ _application_launcher_keys = [
             Key([], "c", lazy.group["scratchpad"].dropdown_toggle("pomodoro")),
             Key([], "m", lazy.group["scratchpad"].dropdown_toggle("music")),
             Key([], "p", lazy.spawn(terminal_with("ipython"))),
-            Key([], "h", lazy.spawn(terminal_with("btop"))),
             Key([], "n", lazy.spawn(terminal_with("newsboat")), desc="RSS feed"),
             # Binaries & Scripts
             Key([], "j", lazy.spawn(terminal_with("oj"))),
