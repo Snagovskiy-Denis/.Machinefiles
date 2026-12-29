@@ -5,6 +5,15 @@ Config debug help:
    2. chech log on path ~/.local/share/qtile/qtile.log for errors
 """
 
+# Workaround for xcffib 1.11.0: https://github.com/qtile/qtile/issues/6159
+# Keep it above the other imports: if one of them fails, Qtile falls back to
+# the default config, which needs this patch too.
+from xcffib.xproto import xprotoExtension
+
+if not hasattr(xprotoExtension, "UnmapWindowUnchecked"):
+    xprotoExtension.UnmapWindowUnchecked = xprotoExtension.UnmapWindow
+# end workaround
+
 import subprocess
 
 from pathlib import Path
