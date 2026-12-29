@@ -7,13 +7,6 @@ from libqtile.config import Click, Drag, Key, KeyChord
 
 from groups_list import groups
 
-# Workaround for xcffib 1.11.0: https://github.com/qtile/qtile/issues/6159
-from xcffib.xproto import xprotoExtension
-
-if not hasattr(xprotoExtension, "UnmapWindowUnchecked"):
-    xprotoExtension.UnmapWindowUnchecked = xprotoExtension.UnmapWindow
-# end workaround
-
 
 TERMINAL = getenv("TERMINAL", guess_terminal())
 BROWSER = getenv("BROWSER", "vivaldi-stable")

@@ -1,5 +1,7 @@
 import re
 
+from os import getenv
+
 from libqtile.utils import guess_terminal
 from libqtile.config import DropDown, Group, Match, ScratchPad
 
@@ -91,7 +93,7 @@ groups = [
             ),
             DropDown(
                 "terminal",
-                guess_terminal(),  # pyright: ignore
+                getenv("TERMINAL", guess_terminal()),  # pyright: ignore
                 width=0.8,
                 height=0.8,
                 y=0.05,

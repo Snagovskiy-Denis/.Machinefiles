@@ -6,6 +6,7 @@ bashrc     $HOME/.bashrc
 newsboat   $HOME/.config/newsboat/config
 notes      $HOME/.notes.md
 nvim       $HOME/.config/nvim/init.lua
+rex        $HOME/.config/rex/init.lua
 profile    $HOME/.bash_profile
 qtile      $HOME/.config/qtile/config.py
 task       $HOME/.config/taskwarrior/taskrc
